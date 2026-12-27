@@ -3,6 +3,7 @@ package gochain
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -16,6 +17,8 @@ var (
 	// ErrNotExtending indicates that a block with a valid proof of work does
 	// not follow the last block, so its chain has to be compared as a whole
 	ErrNotExtending = errors.New("block does not extend the chain")
+	// ErrLessWork indicates that a chain does not have more work than the current one
+	ErrLessWork = errors.New("chain does not have more work")
 	// ErrKnownTransaction indicates that a transaction is already pending
 	ErrKnownTransaction = errors.New("transaction already pending")
 	// ErrPoolFull indicates that no more transactions can wait to be mined
@@ -191,15 +194,64 @@ func (c *BlockChain) Add(block Block) error {
 
 	c.blocks = append(c.blocks, block)
 	c.accounts = accounts
-	c.tipChanged()
+	c.tipChanged(nil)
 
 	return nil
 }
 
+// Replace switches to another chain if it is valid and has more work. The
+// transactions that are only in the abandoned blocks become pending again.
+func (c *BlockChain) Replace(blocks []Block) error {
+	blocks = cloneBlocks(blocks)
+
+	// compare the claimed work before the costly validation of the chain,
+	// which also verifies the claim
+	if !c.hasLessWorkThan(blocks) {
+		return ErrLessWork
+	}
+
+	accounts, err := replay(c.params, blocks)
+	if err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// the chain can have grown while validating
+	if totalWork(blocks).Cmp(totalWork(c.blocks)) <= 0 {
+		return ErrLessWork
+	}
+
+	fork := 0
+	for fork < len(c.blocks) && fork < len(blocks) && c.blocks[fork].Hash == blocks[fork].Hash {
+		fork++
+	}
+
+	var orphaned []Transaction
+	for _, block := range c.blocks[fork:] {
+		orphaned = append(orphaned, block.Transactions[1:]...)
+	}
+
+	c.blocks = blocks
+	c.accounts = accounts
+	c.tipChanged(orphaned)
+
+	return nil
+}
+
+func (c *BlockChain) hasLessWorkThan(blocks []Block) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return totalWork(blocks).Cmp(totalWork(c.blocks)) > 0
+}
+
 // tipChanged drops the pending transactions that are no longer valid and wakes
 // up miners. c.mu must be held.
-func (c *BlockChain) tipChanged() {
-	previous := c.pending
+func (c *BlockChain) tipChanged(orphaned []Transaction) {
+	// orphaned transactions were sent before the pending ones
+	previous := slices.Concat(orphaned, c.pending)
 	c.pending = nil
 	for _, t := range previous {
 		// an error means the transaction was mined or is no longer possible

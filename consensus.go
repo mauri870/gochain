@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"slices"
 	"time"
 )
@@ -262,4 +263,15 @@ func replay(params Params, blocks []Block) (ledger, error) {
 func Validate(params Params, blocks []Block) error {
 	_, err := replay(params, blocks)
 	return err
+}
+
+// totalWork is the expected number of hashes needed to mine the chain
+func totalWork(blocks []Block) *big.Int {
+	total := new(big.Int)
+	for i := 1; i < len(blocks); i++ {
+		difficulty := min(blocks[i].Difficulty, maxDifficulty)
+		total.Add(total, new(big.Int).Lsh(big.NewInt(1), uint(difficulty)))
+	}
+
+	return total
 }

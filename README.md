@@ -34,6 +34,8 @@ A block is accepted if:
 
 The difficulty starts at 20 bits. Every 10 blocks it goes up by one if they were mined more than twice as fast as one per 10 seconds, and down by one if more than twice as slow, but never below 20.
 
+Of two valid chains, the one with more total work wins, which is not necessarily the longer one. Transactions that were only in the abandoned blocks become pending again. A block can therefore be undone: the more blocks are built on top of it, the less likely that is.
+
 ## Server endpoints
 
 `GET /api/blocks` Returns `{"blocks": [...]}`, starting at the genesis block, which is the same on every node. Each block is composed of:

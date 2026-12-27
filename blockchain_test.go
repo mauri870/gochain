@@ -111,6 +111,41 @@ func TestAdd(t *testing.T) {
 	}
 }
 
+func TestReplaceReturnsOrphanedTransactions(t *testing.T) {
+	chain, other := NewBlockChain(testParams), NewBlockChain(testParams)
+
+	shared := mineBlock(t, chain, alice)
+	if err := other.Add(shared); err != nil {
+		t.Fatal(err)
+	}
+
+	// chain mines a payment and queues another
+	if err := chain.AddTransaction(alice.pay(t, bob, 10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	mineBlock(t, chain, alice)
+	if err := chain.AddTransaction(alice.pay(t, bob, 5, 1)); err != nil {
+		t.Fatal(err)
+	}
+
+	// other mines more blocks without them
+	mineBlock(t, other, carol)
+	mineBlock(t, other, carol)
+
+	if err := chain.Replace(other.Blocks()); err != nil {
+		t.Fatal(err)
+	}
+
+	checkBalance(t, chain, bob, 0)
+	if got := len(chain.Pending()); got != 2 {
+		t.Fatalf("pending = %d, want 2", got)
+	}
+
+	mineBlock(t, chain, carol)
+	checkBalance(t, chain, alice, 35)
+	checkBalance(t, chain, bob, 15)
+}
+
 func TestConflictingTransactionIsDropped(t *testing.T) {
 	chain, other := NewBlockChain(testParams), NewBlockChain(testParams)
 

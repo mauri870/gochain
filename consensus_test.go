@@ -55,6 +55,29 @@ func remine(t testing.TB, block *Block) {
 	}
 }
 
+// buildChain mines count blocks whose timestamps are spacing apart, ending in
+// the past
+func buildChain(t testing.TB, params Params, count int, spacing time.Duration) []Block {
+	t.Helper()
+
+	start := time.Now().Add(-time.Duration(count+1) * spacing)
+	blocks := []Block{Genesis(params)}
+
+	for i := 1; i <= count; i++ {
+		block := Block{
+			Index:        uint64(i),
+			Timestamp:    start.Add(time.Duration(i) * spacing).UnixMilli(),
+			Difficulty:   nextDifficulty(params, blocks),
+			PreviousHash: blocks[i-1].Hash,
+			Transactions: []Transaction{{To: alice.address, Amount: BlockReward, Nonce: uint64(i)}},
+		}
+		remine(t, &block)
+		blocks = append(blocks, block)
+	}
+
+	return blocks
+}
+
 func TestValidate(t *testing.T) {
 	chain := NewBlockChain(testParams)
 	mineBlock(t, chain, alice)
@@ -177,5 +200,33 @@ func TestNextDifficulty(t *testing.T) {
 		if got := nextDifficulty(params, chain); got != test.want {
 			t.Errorf("%s: difficulty = %d, want %d", test.name, got, test.want)
 		}
+	}
+}
+
+func TestShorterChainWithMoreWorkWins(t *testing.T) {
+	params := Params{Difficulty: 4, RetargetInterval: 5, BlockTime: 10 * time.Second}
+
+	long := buildChain(t, params, 12, time.Minute)
+	heavy := buildChain(t, params, 11, time.Millisecond)
+
+	if totalWork(heavy).Cmp(totalWork(long)) <= 0 {
+		t.Fatalf("work of the shorter chain = %s, want more than %s", totalWork(heavy), totalWork(long))
+	}
+
+	chain := NewBlockChain(params)
+	if err := chain.Replace(long); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := chain.Replace(heavy); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := chain.Latest().Hash, heavy[len(heavy)-1].Hash; got != want {
+		t.Errorf("latest hash = %s, want %s", got, want)
+	}
+
+	if err := chain.Replace(long); !errors.Is(err, ErrLessWork) {
+		t.Errorf("error = %v, want %v", err, ErrLessWork)
 	}
 }
