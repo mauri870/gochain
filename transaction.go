@@ -2,7 +2,7 @@ package gochain
 
 import (
 	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -77,7 +77,7 @@ func (t Transaction) ID() (string, error) {
 		return "", err
 	}
 
-	sum := sha256.Sum256(payload)
+	sum := sha512.Sum384(payload)
 
 	return hex.EncodeToString(sum[:]), nil
 }

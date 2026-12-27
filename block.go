@@ -2,7 +2,7 @@ package gochain
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/binary"
 	"encoding/hex"
 	"math/bits"
@@ -27,7 +27,7 @@ type Block struct {
 func Genesis(params Params) Block {
 	genesis := Block{
 		Difficulty:   params.Difficulty,
-		PreviousHash: strings.Repeat("0", 2*sha256.Size),
+		PreviousHash: strings.Repeat("0", 2*sha512.Size384),
 	}
 
 	hash, err := genesis.ComputeHash()
@@ -39,7 +39,7 @@ func Genesis(params Params) Block {
 	return genesis
 }
 
-// ComputeHash returns the SHA-256 of every field of the block except Hash.
+// ComputeHash returns the SHA-384 of every field of the block except Hash.
 //
 // The hashed bytes are the index, timestamp and difficulty as 8 byte
 // big-endian integers, the previous hash, the digest of the transactions and
@@ -50,7 +50,7 @@ func (b Block) ComputeHash() (string, error) {
 		return "", err
 	}
 
-	sum := sha256.Sum256(header)
+	sum := sha512.Sum384(header)
 
 	return hex.EncodeToString(sum[:]), nil
 }
@@ -76,20 +76,20 @@ func (b Block) header() ([]byte, error) {
 
 // digestTransactions hashes the number of transactions followed by the signed
 // bytes and the signature of each one
-func digestTransactions(transactions []Transaction) ([sha256.Size]byte, error) {
+func digestTransactions(transactions []Transaction) ([sha512.Size384]byte, error) {
 	var payload []byte
 	payload = binary.BigEndian.AppendUint64(payload, uint64(len(transactions)))
 
 	for _, t := range transactions {
 		signed, err := t.signingBytes()
 		if err != nil {
-			return [sha256.Size]byte{}, err
+			return [sha512.Size384]byte{}, err
 		}
 		payload = appendString(payload, string(signed))
 		payload = appendString(payload, t.Signature)
 	}
 
-	return sha256.Sum256(payload), nil
+	return sha512.Sum384(payload), nil
 }
 
 // mine searches for a nonce that makes the hash of the block meet its
@@ -113,7 +113,7 @@ func mine(ctx context.Context, block *Block, stop <-chan struct{}) error {
 		}
 
 		binary.BigEndian.PutUint64(header[len(header)-8:], nonce)
-		sum := sha256.Sum256(header)
+		sum := sha512.Sum384(header)
 
 		if leadingZeroBits(sum[:]) >= int(block.Difficulty) {
 			block.Nonce = nonce

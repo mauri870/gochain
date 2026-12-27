@@ -68,7 +68,7 @@ The API has no authentication: anyone who can reach it can add peers and make th
 
 A block is accepted if:
 - its index and `previousHash` follow the previous block
-- its `hash` is the SHA-256 of all the other fields, in the encoding documented on `Block.ComputeHash`
+- its `hash` is the SHA-384 of all the other fields, in the encoding documented on `Block.ComputeHash`
 - the hash starts with `difficulty` zero bits
 - its first transaction is the coinbase, paying 50 to the miner, and there are at most 100 transactions
 - every other transaction is signed by its sender, has the next nonce of that account, and does not spend more than the balance
