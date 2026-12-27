@@ -16,74 +16,85 @@ import (
 // maxBodySize is the largest request body the server reads
 const maxBodySize = 1 << 20
 
-type blockChainHandler struct {
+type node struct {
 	chain *gochain.BlockChain
+	miner string // miner receives the rewards when a request names no one
 
 	mu    sync.Mutex // mu guards peers
 	peers []string
 }
 
-func newHandler(chain *gochain.BlockChain) http.Handler {
-	h := &blockChainHandler{chain: chain, peers: []string{}}
+func newNode(chain *gochain.BlockChain, miner string) *node {
+	return &node{chain: chain, miner: miner, peers: []string{}}
+}
 
+func (n *node) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/blocks", h.handleGetBlocks)
-	mux.HandleFunc("GET /api/peers", h.handleGetPeers)
-	mux.HandleFunc("POST /api/mine-block", h.handlePostMineBlock)
-	mux.HandleFunc("POST /api/add-peer", h.handlePostAddPeer)
+	mux.HandleFunc("GET /api/blocks", n.handleGetBlocks)
+	mux.HandleFunc("GET /api/transactions", n.handleGetTransactions)
+	mux.HandleFunc("POST /api/transactions", n.handlePostTransaction)
+	mux.HandleFunc("GET /api/accounts/{address}", n.handleGetAccount)
+	mux.HandleFunc("GET /api/peers", n.handleGetPeers)
+	mux.HandleFunc("POST /api/add-peer", n.handlePostAddPeer)
+	mux.HandleFunc("POST /api/mine-block", n.handlePostMineBlock)
 
 	return mux
 }
 
-func (h *blockChainHandler) handleGetBlocks(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string][]gochain.Block{"blocks": h.chain.Blocks()})
+func (n *node) handleGetBlocks(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string][]gochain.Block{"blocks": n.chain.Blocks()})
 }
 
-func (h *blockChainHandler) handleGetPeers(w http.ResponseWriter, _ *http.Request) {
-	h.mu.Lock()
-	peers := slices.Clone(h.peers)
-	h.mu.Unlock()
-
-	writeJSON(w, http.StatusOK, map[string][]string{"peers": peers})
+func (n *node) handleGetTransactions(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string][]gochain.Transaction{"transactions": n.chain.Pending()})
 }
 
-func (h *blockChainHandler) handlePostMineBlock(w http.ResponseWriter, r *http.Request) {
-	var request struct {
-		Data json.RawMessage `json:"data"`
-	}
-
-	if !readJSON(w, r, &request) {
+func (n *node) handlePostTransaction(w http.ResponseWriter, r *http.Request) {
+	var transaction gochain.Transaction
+	if !readJSON(w, r, &transaction) {
 		return
 	}
 
-	// an explicit null is valid data, a missing field is not
-	if request.Data == nil {
-		writeError(w, http.StatusBadRequest, "missing data")
+	err := n.chain.AddTransaction(transaction)
+	switch {
+	case errors.Is(err, gochain.ErrKnownTransaction):
+		// sending a transaction again is not an error
+	case errors.Is(err, gochain.ErrPoolFull):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
-	}
-
-	// mining can take longer than the write timeout of the server
-	err := http.NewResponseController(w).SetWriteDeadline(time.Time{})
-	if err != nil && !errors.Is(err, http.ErrNotSupported) {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	block, err := h.chain.Mine(r.Context(), request.Data)
-	if errors.Is(err, gochain.ErrInvalidData) {
+	case err != nil:
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+
+	id, err := transaction.ID()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	log.Printf("Created block %s", block.Hash)
-	writeJSON(w, http.StatusOK, block)
+	writeJSON(w, http.StatusOK, map[string]string{"id": id})
 }
 
-func (h *blockChainHandler) handlePostAddPeer(w http.ResponseWriter, r *http.Request) {
+func (n *node) handleGetAccount(w http.ResponseWriter, r *http.Request) {
+	balance, nonce, err := n.chain.Account(r.PathValue("address"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]uint64{"balance": balance, "nonce": nonce})
+}
+
+func (n *node) handleGetPeers(w http.ResponseWriter, _ *http.Request) {
+	n.mu.Lock()
+	peers := slices.Clone(n.peers)
+	n.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string][]string{"peers": peers})
+}
+
+func (n *node) handlePostAddPeer(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Peer string `json:"peer"`
 	}
@@ -97,16 +108,44 @@ func (h *blockChainHandler) handlePostAddPeer(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	h.mu.Lock()
-	h.peers = append(h.peers, request.Peer)
-	h.mu.Unlock()
+	n.mu.Lock()
+	n.peers = append(n.peers, request.Peer)
+	n.mu.Unlock()
 
 	log.Printf("Added peer: %q", request.Peer)
 	writeJSON(w, http.StatusOK, "")
 }
 
-// readJSON decodes the request body into v. On failure it writes the error
-// response and returns false.
+func (n *node) handlePostMineBlock(w http.ResponseWriter, r *http.Request) {
+	request := struct {
+		Miner string `json:"miner"`
+	}{Miner: n.miner}
+
+	if !readJSON(w, r, &request) {
+		return
+	}
+
+	// mining can take longer than the write timeout of the server
+	err := http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	block, err := n.chain.Mine(r.Context(), request.Miner)
+	switch {
+	case errors.Is(err, gochain.ErrInvalidAddress):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		log.Printf("Mined block %d: %s", block.Index, block.Hash)
+		writeJSON(w, http.StatusOK, block)
+	}
+}
+
+// readJSON decodes the request body into v, leaving v untouched if the body is
+// empty. On failure it writes the error response and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodySize))
 	if err != nil {
@@ -116,6 +155,10 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 		}
 		writeError(w, status, err.Error())
 		return false
+	}
+
+	if len(body) == 0 {
+		return true
 	}
 
 	if err := json.Unmarshal(body, v); err != nil {

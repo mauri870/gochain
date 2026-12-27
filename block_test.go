@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 )
 
 // The expected hash was computed outside of Go from the encoding documented on
 // ComputeHash. A change here means existing chains are no longer valid.
 func TestGenesisHash(t *testing.T) {
-	const want = "aa38f7808edb9469402dfdc46d7062324cd156f0f81ed11d2f1de1ca94fafddb"
+	const want = "5c4ff6b6d040f4ae861cacec5f57cdbe27ad5b7890ad0db1e0f3c8a950ff654a"
 
 	if got := Genesis(DefaultParams).Hash; got != want {
 		t.Errorf("genesis hash = %s, want %s", got, want)
@@ -19,8 +18,14 @@ func TestGenesisHash(t *testing.T) {
 }
 
 func TestComputeHashCoversEveryField(t *testing.T) {
-	block := Block{Index: 1, Timestamp: 2, Difficulty: 3, Data: json.RawMessage(`"data"`), PreviousHash: "previous", Nonce: 4}
-	original, err := block.ComputeHash()
+	newBlock := func() Block {
+		return Block{
+			Index: 1, Timestamp: 2, Difficulty: 3, PreviousHash: "previous", Nonce: 4,
+			Transactions: []Transaction{{From: "from", To: "to", Amount: 5, Nonce: 6, Data: json.RawMessage(`7`), Signature: "signature"}},
+		}
+	}
+
+	original, err := newBlock().ComputeHash()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,37 +33,28 @@ func TestComputeHashCoversEveryField(t *testing.T) {
 	for name, change := range map[string]func(*Block){
 		"index":        func(b *Block) { b.Index++ },
 		"timestamp":    func(b *Block) { b.Timestamp++ },
-		"data":         func(b *Block) { b.Data = json.RawMessage(`"other"`) },
-		"previousHash": func(b *Block) { b.PreviousHash = "other" },
 		"difficulty":   func(b *Block) { b.Difficulty++ },
+		"previousHash": func(b *Block) { b.PreviousHash = "other" },
 		"nonce":        func(b *Block) { b.Nonce++ },
+		"from":         func(b *Block) { b.Transactions[0].From = "other" },
+		"to":           func(b *Block) { b.Transactions[0].To = "other" },
+		"amount":       func(b *Block) { b.Transactions[0].Amount++ },
+		"sequence":     func(b *Block) { b.Transactions[0].Nonce++ },
+		"data":         func(b *Block) { b.Transactions[0].Data = json.RawMessage(`8`) },
+		"signature":    func(b *Block) { b.Transactions[0].Signature = "other" },
+		"added":        func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[0]) },
+		"removed":      func(b *Block) { b.Transactions = nil },
 	} {
-		changed := block
-		change(&changed)
+		block := newBlock()
+		change(&block)
 
-		hash, err := changed.ComputeHash()
+		hash, err := block.ComputeHash()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 
 		if hash == original {
 			t.Errorf("changing %s did not change the hash", name)
-		}
-	}
-}
-
-func TestComputeHashInvalidData(t *testing.T) {
-	deep := strings.Repeat("[", 9999) + strings.Repeat("]", 9999)
-
-	for name, data := range map[string]string{
-		"empty":      "",
-		"not JSON":   "{",
-		"two values": "1 2",
-		"too deep":   deep,
-	} {
-		_, err := Block{Data: json.RawMessage(data)}.ComputeHash()
-		if !errors.Is(err, ErrInvalidData) {
-			t.Errorf("%s: error = %v, want %v", name, err, ErrInvalidData)
 		}
 	}
 }

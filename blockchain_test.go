@@ -4,36 +4,28 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 )
 
-var testParams = Params{Difficulty: 4}
-
-// remine gives a modified block a valid proof of work, as an attacker would
-func remine(t *testing.T, block *Block) {
+func checkBalance(t *testing.T, chain *BlockChain, w wallet, want uint64) {
 	t.Helper()
 
-	if err := mine(context.Background(), block, nil); err != nil {
+	balance, _, err := chain.Account(w.address)
+	if err != nil {
 		t.Fatal(err)
 	}
-}
 
-func newTestChain(t *testing.T, data ...string) *BlockChain {
-	t.Helper()
-
-	chain := NewBlockChain(testParams)
-	for _, d := range data {
-		if _, err := chain.Mine(context.Background(), json.RawMessage(d)); err != nil {
-			t.Fatal(err)
-		}
+	if balance != want {
+		t.Errorf("balance = %d, want %d", balance, want)
 	}
-
-	return chain
 }
 
-func TestRoundTrip(t *testing.T) {
-	chain := newTestChain(t, `null`, `"<script>&\u2028"`, `{ "b": 1.00e+2, "a": "\/" }`)
+// checkRoundTrip encodes the chain as a peer would receive it and validates
+// the decoded copy
+func checkRoundTrip(t *testing.T, chain *BlockChain) {
+	t.Helper()
 
 	encoded, err := json.Marshal(chain.Blocks())
 	if err != nil {
@@ -50,53 +42,175 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-func TestValidate(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		tamper func(*testing.T, []Block) []Block
-		want   error
-	}{
-		{"untouched", func(_ *testing.T, b []Block) []Block { return b }, nil},
-		{"empty", func(_ *testing.T, _ []Block) []Block { return nil }, ErrEmptyChain},
-		{"missing genesis", func(_ *testing.T, b []Block) []Block { return b[1:] }, ErrInvalidGenesis},
-		{"removed block", func(_ *testing.T, b []Block) []Block { return append(b[:1], b[2:]...) }, ErrInvalidIndex},
-		{"changed data", func(_ *testing.T, b []Block) []Block {
-			b[1].Data = json.RawMessage(`"forged"`)
-			return b
-		}, ErrInvalidHash},
-		{"rehashed block", func(t *testing.T, b []Block) []Block {
-			b[1].Data = json.RawMessage(`"forged"`)
-			remine(t, &b[1])
-			return b
-		}, ErrInvalidPreviousHash},
-		{"easier difficulty", func(t *testing.T, b []Block) []Block {
-			b[2].Difficulty--
-			remine(t, &b[2])
-			return b
-		}, ErrInvalidDifficulty},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			blocks := newTestChain(t, `"first"`, `"second"`).Blocks()
+func TestPayment(t *testing.T) {
+	chain := NewBlockChain(testParams)
 
-			if err := Validate(testParams, test.tamper(t, blocks)); !errors.Is(err, test.want) {
-				t.Errorf("error = %v, want %v", err, test.want)
-			}
-		})
+	if err := chain.AddTransaction(alice.pay(t, bob, 1, 0)); !errors.Is(err, ErrInsufficientFunds) {
+		t.Errorf("error = %v, want %v", err, ErrInsufficientFunds)
+	}
+
+	mineBlock(t, chain, alice)
+	payment := alice.pay(t, bob, 30, 0)
+	if err := chain.AddTransaction(payment); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, test := range map[string]struct {
+		transaction Transaction
+		want        error
+	}{
+		"twice":        {payment, ErrKnownTransaction},
+		"double spend": {alice.pay(t, carol, 30, 1), ErrInsufficientFunds},
+		"same nonce":   {alice.pay(t, carol, 1, 0), ErrInvalidNonce},
+		"nonce gap":    {alice.pay(t, carol, 1, 2), ErrInvalidNonce},
+		// bob cannot spend what is not mined yet
+		"unconfirmed": {bob.pay(t, carol, 1, 0), ErrInsufficientFunds},
+		"coinbase":    {Transaction{To: bob.address, Amount: BlockReward}, ErrInvalidAddress},
+	} {
+		if err := chain.AddTransaction(test.transaction); !errors.Is(err, test.want) {
+			t.Errorf("%s: error = %v, want %v", name, err, test.want)
+		}
+	}
+
+	mineBlock(t, chain, carol)
+
+	checkBalance(t, chain, alice, 20)
+	checkBalance(t, chain, bob, 30)
+	checkBalance(t, chain, carol, 50)
+
+	if got := len(chain.Pending()); got != 0 {
+		t.Errorf("pending = %d, want 0", got)
+	}
+
+	if err := chain.AddTransaction(payment); !errors.Is(err, ErrInvalidNonce) {
+		t.Errorf("replay: error = %v, want %v", err, ErrInvalidNonce)
 	}
 }
 
+func TestAdd(t *testing.T) {
+	miner, follower := NewBlockChain(testParams), NewBlockChain(testParams)
+
+	first := mineBlock(t, miner, alice)
+	second := mineBlock(t, miner, alice)
+
+	if err := follower.Add(second); !errors.Is(err, ErrNotExtending) {
+		t.Errorf("error = %v, want %v", err, ErrNotExtending)
+	}
+
+	if err := follower.Add(first); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := follower.Add(first); !errors.Is(err, ErrKnownBlock) {
+		t.Errorf("error = %v, want %v", err, ErrKnownBlock)
+	}
+
+	second.Nonce++
+	if err := follower.Add(second); !errors.Is(err, ErrInvalidHash) {
+		t.Errorf("error = %v, want %v", err, ErrInvalidHash)
+	}
+}
+
+func TestConflictingTransactionIsDropped(t *testing.T) {
+	chain, other := NewBlockChain(testParams), NewBlockChain(testParams)
+
+	if err := other.Add(mineBlock(t, chain, alice)); err != nil {
+		t.Fatal(err)
+	}
+
+	// alice spends the same coins on both sides
+	if err := chain.AddTransaction(alice.pay(t, bob, 50, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := other.AddTransaction(alice.pay(t, carol, 50, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := chain.Add(mineBlock(t, other, carol)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := len(chain.Pending()); got != 0 {
+		t.Errorf("pending = %d, want 0", got)
+	}
+	checkBalance(t, chain, bob, 0)
+}
+
+func TestRoundTrip(t *testing.T) {
+	chain := NewBlockChain(testParams)
+	mineBlock(t, chain, alice)
+
+	for i, data := range []string{
+		`null`,
+		`"<script>&\u2028"`,
+		"\"\u2028\u2029\"",
+		`"\/ \u0041"`,
+		`1.00e+2`,
+		`12345678901234567890123456789`,
+		"{\n\t\"nested\": [true, {}]\n}",
+		`{"duplicate": 1, "duplicate": 2}`,
+		"\"invalid UTF-8 \xff\"",
+		strings.Repeat("[", MaxDataSize/2) + strings.Repeat("]", MaxDataSize/2),
+	} {
+		transaction := Transaction{To: bob.address, Nonce: uint64(i), Data: json.RawMessage(data)}
+		if err := transaction.Sign(alice.key); err != nil {
+			t.Fatal(err)
+		}
+		if err := chain.AddTransaction(transaction); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mineBlock(t, chain, alice)
+
+	checkRoundTrip(t, chain)
+}
+
+func TestInvalidData(t *testing.T) {
+	for name, data := range map[string]string{
+		"empty":      "",
+		"not JSON":   "{",
+		"two values": "1 2",
+		"too large":  `"` + strings.Repeat("a", MaxDataSize) + `"`,
+	} {
+		transaction := Transaction{To: bob.address, Data: json.RawMessage(data)}
+		if err := transaction.Sign(alice.key); !errors.Is(err, ErrInvalidData) {
+			t.Errorf("%s: error = %v, want %v", name, err, ErrInvalidData)
+		}
+	}
+}
+
+func TestReturnedValuesAreCopies(t *testing.T) {
+	chain := NewBlockChain(testParams)
+	mineBlock(t, chain, alice)
+
+	payment := alice.pay(t, bob, 1, 0)
+	if err := chain.AddTransaction(payment); err != nil {
+		t.Fatal(err)
+	}
+	payment.Data[0] = 'X'
+	chain.Pending()[0].Data[0] = 'X'
+
+	mined := mineBlock(t, chain, alice)
+	mined.Transactions[1].Data[0] = 'X'
+	chain.Latest().Transactions[1].Data[0] = 'X'
+	chain.Blocks()[2].Transactions[1].Data[0] = 'X'
+
+	checkRoundTrip(t, chain)
+}
+
 func TestConcurrentUse(t *testing.T) {
-	const writers = 20
+	const miners = 20
 	chain := NewBlockChain(testParams)
 
 	var wg sync.WaitGroup
-	for range writers {
+	for range miners {
 		wg.Go(func() {
-			if _, err := chain.Mine(context.Background(), json.RawMessage(`1`)); err != nil {
+			if _, err := chain.Mine(context.Background(), alice.address); err != nil {
 				t.Error(err)
 			}
 		})
 		wg.Go(func() {
+			chain.Latest()
 			if err := Validate(testParams, chain.Blocks()); err != nil {
 				t.Error(err)
 			}
@@ -104,50 +218,31 @@ func TestConcurrentUse(t *testing.T) {
 	}
 	wg.Wait()
 
-	if got := len(chain.Blocks()); got != writers+1 {
-		t.Errorf("chain length = %d, want %d", got, writers+1)
-	}
+	checkBalance(t, chain, alice, miners*BlockReward)
 }
 
-func TestInsufficientWork(t *testing.T) {
-	block := newTestChain(t, `1`).Latest()
+func FuzzTransactionData(f *testing.F) {
+	for _, seed := range []string{`null`, `"<>&"`, ` { "a" : [1.5e3] } `, `"\ud800"`, `{`} {
+		f.Add([]byte(seed))
+	}
 
-	for {
-		block.Nonce++
-		hash, err := block.ComputeHash()
-		if err != nil {
+	f.Fuzz(func(t *testing.T, data []byte) {
+		chain := NewBlockChain(testParams)
+		mineBlock(t, chain, alice)
+
+		transaction := Transaction{To: bob.address, Data: data}
+		if err := transaction.Sign(alice.key); err != nil {
+			if !errors.Is(err, ErrInvalidData) {
+				t.Fatalf("error = %v, want %v", err, ErrInvalidData)
+			}
+			return
+		}
+
+		if err := chain.AddTransaction(transaction); err != nil {
 			t.Fatal(err)
 		}
-		block.Hash = hash
+		mineBlock(t, chain, alice)
 
-		if hash[0] != '0' {
-			break
-		}
-	}
-
-	if err := Validate(testParams, []Block{Genesis(testParams), block}); !errors.Is(err, ErrInsufficientWork) {
-		t.Errorf("error = %v, want %v", err, ErrInsufficientWork)
-	}
-}
-
-func TestAdd(t *testing.T) {
-	blocks := newTestChain(t, `1`, `2`).Blocks()
-	follower := NewBlockChain(testParams)
-
-	if err := follower.Add(blocks[2]); !errors.Is(err, ErrNotExtending) {
-		t.Errorf("error = %v, want %v", err, ErrNotExtending)
-	}
-
-	if err := follower.Add(blocks[1]); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := follower.Add(blocks[1]); !errors.Is(err, ErrKnownBlock) {
-		t.Errorf("error = %v, want %v", err, ErrKnownBlock)
-	}
-
-	blocks[2].Nonce++
-	if err := follower.Add(blocks[2]); !errors.Is(err, ErrInvalidHash) {
-		t.Errorf("error = %v, want %v", err, ErrInvalidHash)
-	}
+		checkRoundTrip(t, chain)
+	})
 }

@@ -8,7 +8,7 @@ This is a project for learning how a blockchain works. The chain is kept in memo
 - [x] Blocks linked by hash, and validation of a whole chain
 - [x] Proof of work
 - [ ] Peer-to-peer synchronization
-- [ ] Signed transactions
+- [x] Signed transactions
 
 ## Installation
 Go 1.27 or newer is required.
@@ -28,6 +28,8 @@ A block is accepted if:
 - its index and `previousHash` follow the previous block
 - its `hash` is the SHA-256 of all the other fields, in the encoding documented on `Block.ComputeHash`
 - the hash starts with `difficulty` zero bits
+- its first transaction is the coinbase, paying 50 to the miner, and there are at most 100 transactions
+- every other transaction is signed by its sender, has the next nonce of that account, and does not spend more than the balance
 
 The difficulty is fixed at 20 bits.
 
@@ -37,16 +39,22 @@ The difficulty is fixed at 20 bits.
 - `index` - the position of the block in the chain
 - `timestamp` - the unix time of the block creation, in milliseconds
 - `difficulty` and `nonce` - the proof of work
-- `data` - any JSON value
+- `transactions` - a list of `from`, `to`, `amount`, `nonce`, `data` and `signature`, where `data` is any JSON value of at most 4096 bytes
 - `previousHash` - the hash of the previous block
 - `hash` - the hash of the block
+
+`GET /api/transactions` Returns `{"transactions": [...]}`, the pending ones
+
+`POST /api/transactions` Queues a signed transaction and returns `{"id": "..."}`
+
+`GET /api/accounts/{address}` Returns `{"balance": 0, "nonce": 0}`: the confirmed balance, and the nonce for the next transaction
 
 `GET /api/peers` Returns `{"peers": [...]}`, the registered peer addresses
 
 `POST /api/add-peer` Registers a peer. Nothing is sent to it yet
 - Receives a JSON body: `{"peer": "http://localhost:9000"}`
 
-`POST /api/mine-block` Creates a block and returns it
-- Receives a JSON body: `{"data": "hi!"}`
+`POST /api/mine-block` Mines a block with the pending transactions and returns it
+- Receives an optional JSON body naming who gets the reward: `{"miner": "<address>"}`, `-miner` by default
 
 Request bodies are limited to 1 MiB. Errors are returned as `{"error": "..."}`.

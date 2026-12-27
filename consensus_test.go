@@ -1,0 +1,149 @@
+package gochain
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+)
+
+var testParams = Params{Difficulty: 4}
+
+type wallet struct {
+	key     ed25519.PrivateKey
+	address string
+}
+
+func newWallet(name byte) wallet {
+	key := ed25519.NewKeyFromSeed([]byte(strings.Repeat(string(name), ed25519.SeedSize)))
+	return wallet{key: key, address: Address(key.Public().(ed25519.PublicKey))}
+}
+
+var alice, bob, carol = newWallet('a'), newWallet('b'), newWallet('c')
+
+func (w wallet) pay(t testing.TB, to wallet, amount, nonce uint64) Transaction {
+	t.Helper()
+
+	transaction := Transaction{To: to.address, Amount: amount, Nonce: nonce}
+	if err := transaction.Sign(w.key); err != nil {
+		t.Fatal(err)
+	}
+
+	return transaction
+}
+
+func mineBlock(t testing.TB, chain *BlockChain, miner wallet) Block {
+	t.Helper()
+
+	block, err := chain.Mine(context.Background(), miner.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return block
+}
+
+// remine gives a modified block a valid proof of work, as an attacker would
+func remine(t testing.TB, block *Block) {
+	t.Helper()
+
+	if err := mine(context.Background(), block, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	chain := NewBlockChain(testParams)
+	mineBlock(t, chain, alice)
+	if err := chain.AddTransaction(alice.pay(t, bob, 10, 0)); err != nil {
+		t.Fatal(err)
+	}
+	mineBlock(t, chain, alice)
+	mineBlock(t, chain, alice)
+
+	// block 2 holds the payment
+	const paid = 2
+
+	// forge changes block 2 and mines it again
+	forge := func(change func(*Block)) func([]Block) []Block {
+		return func(blocks []Block) []Block {
+			change(&blocks[paid])
+			remine(t, &blocks[paid])
+			return blocks[:paid+1]
+		}
+	}
+	keep := func(change func([]Block)) func([]Block) []Block {
+		return func(blocks []Block) []Block {
+			change(blocks)
+			return blocks
+		}
+	}
+
+	forged := alice.pay(t, bob, 10, 0)
+	forged.Amount = 20
+
+	stolen := bob.pay(t, carol, 1, 0)
+	stolen.From = alice.address
+	stolen.Nonce = 1
+
+	for _, test := range []struct {
+		name   string
+		tamper func([]Block) []Block
+		want   error
+	}{
+		{"untouched", func(b []Block) []Block { return b }, nil},
+		{"empty", func([]Block) []Block { return nil }, ErrEmptyChain},
+		{"missing genesis", func(b []Block) []Block { return b[1:] }, ErrInvalidGenesis},
+		{"changed genesis", keep(func(b []Block) { b[0].Timestamp++ }), ErrInvalidGenesis},
+		{"removed block", func(b []Block) []Block { return append(b[:1], b[2:]...) }, ErrInvalidIndex},
+		{"changed without mining", keep(func(b []Block) { b[paid].Transactions[1].Amount = 20 }), ErrInvalidHash},
+		{"changed and mined again", func(b []Block) []Block {
+			b[1].Timestamp++
+			remine(t, &b[1])
+			return b
+		}, ErrInvalidPreviousHash},
+		{"easier difficulty", forge(func(b *Block) { b.Difficulty-- }), ErrInvalidDifficulty},
+		{"harder difficulty", forge(func(b *Block) { b.Difficulty++ }), ErrInvalidDifficulty},
+		{"no transactions", forge(func(b *Block) { b.Transactions = nil }), ErrInvalidCoinbase},
+		{"larger reward", forge(func(b *Block) { b.Transactions[0].Amount++ }), ErrInvalidCoinbase},
+		{"wrong coinbase nonce", forge(func(b *Block) { b.Transactions[0].Nonce++ }), ErrInvalidCoinbase},
+		{"coinbase data", forge(func(b *Block) { b.Transactions[0].Data = json.RawMessage(`1`) }), ErrInvalidCoinbase},
+		{"coinbase address", forge(func(b *Block) { b.Transactions[0].To = strings.ToUpper(alice.address) }), ErrInvalidAddress},
+		{"second coinbase", forge(func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[0]) }), ErrInvalidAddress},
+		{"forged amount", forge(func(b *Block) { b.Transactions[1] = forged }), ErrInvalidSignature},
+		{"signed by someone else", forge(func(b *Block) { b.Transactions = append(b.Transactions, stolen) }), ErrInvalidSignature},
+		{"replayed transaction", forge(func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[1]) }), ErrInvalidNonce},
+		{"overspend", forge(func(b *Block) { b.Transactions[1] = alice.pay(t, bob, 1000, 0) }), ErrInsufficientFunds},
+		{"too many transactions", forge(func(b *Block) { b.Transactions = make([]Transaction, MaxTransactions+1) }), ErrTooManyTransactions},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := Validate(testParams, test.tamper(chain.Blocks())); !errors.Is(err, test.want) {
+				t.Errorf("error = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestInsufficientWork(t *testing.T) {
+	chain := NewBlockChain(testParams)
+	block := mineBlock(t, chain, alice)
+
+	for {
+		block.Nonce++
+		hash, err := block.ComputeHash()
+		if err != nil {
+			t.Fatal(err)
+		}
+		block.Hash = hash
+
+		if hash[0] != '0' {
+			break
+		}
+	}
+
+	if err := Validate(testParams, []Block{Genesis(testParams), block}); !errors.Is(err, ErrInsufficientWork) {
+		t.Errorf("error = %v, want %v", err, ErrInsufficientWork)
+	}
+}
