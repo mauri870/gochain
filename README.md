@@ -17,14 +17,31 @@ git clone https://github.com/mauri870/gochain
 cd gochain
 make
 ```
-This generates a binary in the bin folder. To start the HTTP server run:
+This generates the `server` and `wallet` binaries in the bin folder. To start the HTTP server run:
 ```
 ./bin/server --address "localhost:3000"
 ```
 
+## Trying it out
+Create two accounts, and start a node that pays mining rewards to the first one:
+```
+A=$(./bin/wallet keygen -key a.key)
+B=$(./bin/wallet keygen -key b.key)
+./bin/server -miner $A &
+```
+Mine a block to earn a reward, send part of it and mine again to confirm the payment:
+```
+curl -X POST localhost:3000/api/mine-block
+./bin/wallet send -key a.key -to $B -amount 10 -data '{"note": "hi!"}'
+curl -X POST localhost:3000/api/mine-block
+./bin/wallet balance -key b.key
+```
+A key file holds the private key of an account without encryption.
+
 To run a second node on the same machine, and connect it to the first:
 ```
-./bin/server -address localhost:3001
+./bin/server -address localhost:3001 &
+sleep 1
 curl -X POST localhost:3001/api/add-peer -d '{"peer": "http://localhost:3000"}'
 ```
 

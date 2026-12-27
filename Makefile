@@ -3,7 +3,7 @@
 all: clean build
 
 build:
-	go build -o bin/server ./cmd/server
+	go build -o bin/ ./cmd/...
 
 test:
 	go vet ./...
