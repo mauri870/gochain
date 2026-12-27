@@ -1,3 +1,3 @@
 module github.com/mauri870/gochain
 
-go 1.27.0
+go 1.27.5

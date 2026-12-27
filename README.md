@@ -11,7 +11,7 @@ This is a project for learning how a blockchain works. The chain is kept in memo
 - [x] Signed transactions
 
 ## Installation
-Go 1.27 or newer is required.
+Go 1.27.5 or newer is required.
 ```
 git clone https://github.com/mauri870/gochain
 cd gochain
