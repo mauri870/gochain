@@ -8,10 +8,10 @@ The data is not persisted across nodes, each service(peer or server) will keep a
 - [ ] Add support for users(with auth) and transactions(data exchange, not cryptocoins/bitcoins or something like this)
 
 ## Installation
+Go 1.27 or newer is required.
 ```
-go get -u github.mauri870/gochain
-cd $GOPATH/src/github.com/mauri870/gochain
-make install
+git clone https://github.com/mauri870/gochain
+cd gochain
 make
 ```
 The last command will generate a binary into the bin folder. To start the http server run:

@@ -1,16 +1,13 @@
-.PHONY: all
+.PHONY: all build test clean
 
 all: clean build
-
-install:
-	curl https://glide.sh/get | sh
-	glide install
 
 build:
 	go build -o bin/server ./cmd/server
 
 test:
-	go test $(shell go list ./... | grep -Ev 'vendor')
+	go vet ./...
+	go test -count=1 -race ./...
 
 clean:
 	rm -f bin/*
