@@ -22,6 +22,7 @@ func main() {
 	publicURL := flag.String("url", "", "The URL peers reach this node at (default: derived from -address)")
 	miner := flag.String("miner", "", "The account address that receives mining rewards")
 	mine := flag.Bool("mine", false, "Mine blocks continuously, requires -miner")
+	peers := flag.String("peers", "", "Comma separated URLs of peers to connect to at startup")
 	flag.Parse()
 
 	self, err := selfURL(*publicURL, *address)
@@ -43,6 +44,11 @@ func main() {
 
 	n := newNode(chain, self, *miner, syncInterval)
 	defer n.close()
+
+	if err := n.addPeers(*peers); err != nil {
+		log.Print(err)
+		return
+	}
 
 	if *mine {
 		n.background(func() {

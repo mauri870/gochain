@@ -210,6 +210,26 @@ func TestAddPeer(t *testing.T) {
 	}
 }
 
+func TestAddPeers(t *testing.T) {
+	n := startNode(t, &partition{}, time.Hour)
+
+	if err := n.addPeers(""); err != nil || len(n.peerList()) != 0 {
+		t.Errorf("empty list: error = %v, peers = %v", err, n.peerList())
+	}
+
+	if err := n.addPeers(",http://127.0.0.1:1,http://127.0.0.1:2"); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{"http://127.0.0.1:1", "http://127.0.0.1:2"}; !slices.Equal(n.peerList(), want) {
+		t.Errorf("peers = %v, want %v", n.peerList(), want)
+	}
+
+	if err := n.addPeers("nonsense"); !errors.Is(err, errInvalidPeer) {
+		t.Errorf("error = %v, want %v", err, errInvalidPeer)
+	}
+}
+
 func TestSelfURL(t *testing.T) {
 	for address, want := range map[string]string{
 		"localhost:3000": "http://localhost:3000",

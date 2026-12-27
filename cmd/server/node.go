@@ -142,6 +142,20 @@ func (n *node) addPeer(address string) error {
 	return nil
 }
 
+// addPeers adds each URL of a comma separated list
+func (n *node) addPeers(list string) error {
+	for address := range strings.SplitSeq(list, ",") {
+		if address == "" {
+			continue
+		}
+		if err := n.addPeer(address); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // broadcast sends v to every peer without waiting for them
 func (n *node) broadcast(path string, v any) {
 	for _, peer := range n.peerList() {

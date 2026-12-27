@@ -50,6 +50,7 @@ curl -X POST localhost:3001/api/add-peer -d '{"peer": "http://localhost:3000"}'
 - `-url` - the URL peers reach this node at, derived from `-address` when it names a host
 - `-miner` - the account that receives mining rewards
 - `-mine` - mine continuously, requires `-miner`
+- `-peers` - comma separated URLs of peers to connect to at startup
 
 The API has no authentication: anyone who can reach it can add peers and make the node mine. Think twice before listening on a public address.
 
