@@ -11,10 +11,11 @@ var address string
 
 func init() {
 	flag.StringVar(&address, "address", ":3000", "The address to listen on")
-	flag.Parse()
 }
 
 func main() {
+	flag.Parse()
+
 	// Create our first block a.k.a the genesis block
 	genesisBlock := gochain.NewBlock()
 
