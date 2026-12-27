@@ -11,8 +11,9 @@ import (
 	"github.com/mauri870/gochain"
 )
 
-// maxBodySize is the largest request body the server reads
-const maxBodySize = 1 << 20
+// maxBodySize is the largest request body the server reads. A block full of
+// signed transactions takes about 1.5 MB.
+const maxBodySize = 2 << 20
 
 func (n *node) handler() http.Handler {
 	mux := http.NewServeMux()

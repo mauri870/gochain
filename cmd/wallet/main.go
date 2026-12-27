@@ -3,7 +3,7 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +25,9 @@ commands:
   address  print the address of a key file
   balance  print the balance of an account
   send     sign and send a transaction`
+
+// keyPrefix starts a key file, and is followed by the seed of the key
+const keyPrefix = "ML-DSA-87 "
 
 var client = &http.Client{Timeout: 10 * time.Second}
 
@@ -68,7 +71,7 @@ func run(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	address := gochain.Address(key.Public().(ed25519.PublicKey))
+	address := gochain.Address(key.PublicKey())
 
 	if command == "address" {
 		fmt.Fprintln(out, address)
@@ -111,7 +114,7 @@ func run(args []string, out io.Writer) error {
 // generateKey writes the seed of a new key to a file that must not exist, and
 // returns the address of the account
 func generateKey(path string) (string, error) {
-	public, private, err := ed25519.GenerateKey(nil)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		return "", err
 	}
@@ -121,26 +124,27 @@ func generateKey(path string) (string, error) {
 		return "", err
 	}
 
-	_, err = fmt.Fprintln(file, hex.EncodeToString(private.Seed()))
+	_, err = fmt.Fprintln(file, keyPrefix+hex.EncodeToString(key.Bytes()))
 	if err := errors.Join(err, file.Close()); err != nil {
 		return "", err
 	}
 
-	return gochain.Address(public), nil
+	return gochain.Address(key.PublicKey()), nil
 }
 
-func readKey(path string) (ed25519.PrivateKey, error) {
+func readKey(path string) (*mldsa.PrivateKey, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 
-	seed, err := hex.DecodeString(strings.TrimSpace(string(content)))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("%s: not a key file", path)
+	encoded, found := strings.CutPrefix(strings.TrimSpace(string(content)), keyPrefix)
+	seed, err := hex.DecodeString(encoded)
+	if !found || err != nil || len(seed) != mldsa.PrivateKeySize {
+		return nil, fmt.Errorf("%s: not an ML-DSA-87 key file", path)
 	}
 
-	return ed25519.NewKeyFromSeed(seed), nil
+	return mldsa.NewPrivateKey(mldsa.MLDSA87(), seed)
 }
 
 // call sends a request with an optional JSON body and decodes the response

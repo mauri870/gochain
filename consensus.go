@@ -112,12 +112,12 @@ func (l ledger) apply(block Block) error {
 	}
 
 	// the nonce is the block index, so that no two coinbases are the same
-	if coinbase.From != "" || coinbase.Signature != "" || string(data) != "null" ||
+	if coinbase.From != "" || len(coinbase.PublicKey) != 0 || len(coinbase.Signature) != 0 || string(data) != "null" ||
 		coinbase.Amount != BlockReward || coinbase.Nonce != block.Index {
 		return ErrInvalidCoinbase
 	}
 
-	if _, err := parseAddress(coinbase.To); err != nil {
+	if err := checkAddress(coinbase.To); err != nil {
 		return err
 	}
 

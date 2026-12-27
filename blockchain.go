@@ -82,7 +82,7 @@ func (c *BlockChain) Pending() []Transaction {
 // Account returns the confirmed balance of an address and the nonce its next
 // transaction must have, counting the pending ones
 func (c *BlockChain) Account(address string) (balance, nonce uint64, err error) {
-	if _, err := parseAddress(address); err != nil {
+	if err := checkAddress(address); err != nil {
 		return 0, 0, err
 	}
 
@@ -287,7 +287,7 @@ func (c *BlockChain) candidate(miner string) (Block, <-chan struct{}) {
 // miner, and adds it to the chain. If another block arrives first, it starts
 // again on top of it.
 func (c *BlockChain) Mine(ctx context.Context, miner string) (Block, error) {
-	if _, err := parseAddress(miner); err != nil {
+	if err := checkAddress(miner); err != nil {
 		return Block{}, err
 	}
 

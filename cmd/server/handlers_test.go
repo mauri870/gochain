@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +14,13 @@ import (
 
 var testParams = gochain.Params{Difficulty: 4}
 
-func newKey(name byte) (ed25519.PrivateKey, string) {
-	key := ed25519.NewKeyFromSeed([]byte(strings.Repeat(string(name), ed25519.SeedSize)))
-	return key, gochain.Address(key.Public().(ed25519.PublicKey))
+func newKey(name byte) (*mldsa.PrivateKey, string) {
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), []byte(strings.Repeat(string(name), mldsa.PrivateKeySize)))
+	if err != nil {
+		panic(err)
+	}
+
+	return key, gochain.Address(key.PublicKey())
 }
 
 var (
@@ -100,6 +104,40 @@ func TestPaymentThroughAPI(t *testing.T) {
 	if err := gochain.Validate(testParams, blocks); err != nil {
 		t.Error(err)
 	}
+}
+
+// A peer must be able to announce the largest block that can be mined
+func TestFullBlock(t *testing.T) {
+	miner, follower := newTestNode(t), newTestNode(t)
+
+	first, err := miner.chain.Mine(t.Context(), alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.chain.Add(first); err != nil {
+		t.Fatal(err)
+	}
+
+	data := json.RawMessage(`"` + strings.Repeat("a", gochain.MaxDataSize-2) + `"`)
+	for nonce := range uint64(gochain.MaxTransactions - 1) {
+		transaction := gochain.Transaction{To: bob, Nonce: nonce, Data: data}
+		if err := transaction.Sign(aliceKey); err != nil {
+			t.Fatal(err)
+		}
+		if err := miner.chain.AddTransaction(transaction); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	full, err := miner.chain.Mine(t.Context(), alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(full.Transactions); got != gochain.MaxTransactions {
+		t.Fatalf("transactions = %d, want %d", got, gochain.MaxTransactions)
+	}
+
+	expect[any](t, follower.handler(), http.MethodPost, "/api/blocks", encode(t, full))
 }
 
 func TestDefaultMiner(t *testing.T) {

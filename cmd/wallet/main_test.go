@@ -46,6 +46,18 @@ func TestKeyFile(t *testing.T) {
 	}
 }
 
+func TestOldKeyFile(t *testing.T) {
+	// a bare seed, as written for Ed25519 keys
+	path := filepath.Join(t.TempDir(), "wallet.key")
+	if err := os.WriteFile(path, []byte(strings.Repeat("ab", 32)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run([]string{"address", "-key", path}, io.Discard); err == nil {
+		t.Error("expected an error")
+	}
+}
+
 func TestSend(t *testing.T) {
 	var received gochain.Transaction
 

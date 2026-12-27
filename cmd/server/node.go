@@ -22,7 +22,7 @@ const (
 	maxPeers = 32
 	// maxSyncSize is the largest response read from a peer. A longer chain
 	// cannot be synchronized.
-	maxSyncSize = 64 << 20
+	maxSyncSize = 256 << 20
 )
 
 var errInvalidPeer = errors.New("invalid peer")

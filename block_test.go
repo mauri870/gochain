@@ -21,7 +21,7 @@ func TestComputeHashCoversEveryField(t *testing.T) {
 	newBlock := func() Block {
 		return Block{
 			Index: 1, Timestamp: 2, Difficulty: 3, PreviousHash: "previous", Nonce: 4,
-			Transactions: []Transaction{{From: "from", To: "to", Amount: 5, Nonce: 6, Data: json.RawMessage(`7`), Signature: "signature"}},
+			Transactions: []Transaction{{From: "from", To: "to", Amount: 5, Nonce: 6, Data: json.RawMessage(`7`), PublicKey: []byte("key"), Signature: []byte("signature")}},
 		}
 	}
 
@@ -41,7 +41,8 @@ func TestComputeHashCoversEveryField(t *testing.T) {
 		"amount":       func(b *Block) { b.Transactions[0].Amount++ },
 		"sequence":     func(b *Block) { b.Transactions[0].Nonce++ },
 		"data":         func(b *Block) { b.Transactions[0].Data = json.RawMessage(`8`) },
-		"signature":    func(b *Block) { b.Transactions[0].Signature = "other" },
+		"publicKey":    func(b *Block) { b.Transactions[0].PublicKey = []byte("other") },
+		"signature":    func(b *Block) { b.Transactions[0].Signature = []byte("other") },
 		"added":        func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[0]) },
 		"removed":      func(b *Block) { b.Transactions = nil },
 	} {

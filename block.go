@@ -75,7 +75,7 @@ func (b Block) header() ([]byte, error) {
 }
 
 // digestTransactions hashes the number of transactions followed by the signed
-// bytes and the signature of each one
+// bytes, the public key and the signature of each one
 func digestTransactions(transactions []Transaction) ([sha512.Size384]byte, error) {
 	var payload []byte
 	payload = binary.BigEndian.AppendUint64(payload, uint64(len(transactions)))
@@ -86,7 +86,8 @@ func digestTransactions(transactions []Transaction) ([sha512.Size384]byte, error
 			return [sha512.Size384]byte{}, err
 		}
 		payload = appendString(payload, string(signed))
-		payload = appendString(payload, t.Signature)
+		payload = appendString(payload, string(t.PublicKey))
+		payload = appendString(payload, string(t.Signature))
 	}
 
 	return sha512.Sum384(payload), nil

@@ -2,7 +2,7 @@ package gochain
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -13,13 +13,17 @@ import (
 var testParams = Params{Difficulty: 4}
 
 type wallet struct {
-	key     ed25519.PrivateKey
+	key     *mldsa.PrivateKey
 	address string
 }
 
 func newWallet(name byte) wallet {
-	key := ed25519.NewKeyFromSeed([]byte(strings.Repeat(string(name), ed25519.SeedSize)))
-	return wallet{key: key, address: Address(key.Public().(ed25519.PublicKey))}
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), []byte(strings.Repeat(string(name), mldsa.PrivateKeySize)))
+	if err != nil {
+		panic(err)
+	}
+
+	return wallet{key: key, address: Address(key.PublicKey())}
 }
 
 var alice, bob, carol = newWallet('a'), newWallet('b'), newWallet('c')
@@ -112,6 +116,20 @@ func TestValidate(t *testing.T) {
 	stolen.From = alice.address
 	stolen.Nonce = 1
 
+	otherKey := alice.pay(t, bob, 10, 0)
+	otherKey.PublicKey = bob.key.PublicKey().Bytes()
+
+	// signed correctly, but without the context of a transaction
+	noContext := alice.pay(t, bob, 10, 0)
+	payload, err := noContext.signingBytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	noContext.Signature, err = alice.key.Sign(nil, payload, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	for _, test := range []struct {
 		name   string
 		tamper func([]Block) []Block
@@ -140,6 +158,10 @@ func TestValidate(t *testing.T) {
 		{"second coinbase", forge(func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[0]) }), ErrInvalidAddress},
 		{"forged amount", forge(func(b *Block) { b.Transactions[1] = forged }), ErrInvalidSignature},
 		{"signed by someone else", forge(func(b *Block) { b.Transactions = append(b.Transactions, stolen) }), ErrInvalidSignature},
+		{"key of someone else", forge(func(b *Block) { b.Transactions[1] = otherKey }), ErrInvalidSignature},
+		{"no context", forge(func(b *Block) { b.Transactions[1] = noContext }), ErrInvalidSignature},
+		{"signed coinbase", forge(func(b *Block) { b.Transactions[0].Signature = []byte{1} }), ErrInvalidCoinbase},
+		{"changed signature", keep(func(b []Block) { b[paid].Transactions[1].Signature[0]++ }), ErrInvalidHash},
 		{"replayed transaction", forge(func(b *Block) { b.Transactions = append(b.Transactions, b.Transactions[1]) }), ErrInvalidNonce},
 		{"overspend", forge(func(b *Block) { b.Transactions[1] = alice.pay(t, bob, 1000, 0) }), ErrInsufficientFunds},
 		{"too many transactions", forge(func(b *Block) { b.Transactions = make([]Transaction, MaxTransactions+1) }), ErrTooManyTransactions},
@@ -149,6 +171,18 @@ func TestValidate(t *testing.T) {
 				t.Errorf("error = %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+func TestSignRejectsOtherParameters(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	transaction := Transaction{To: bob.address}
+	if err := transaction.Sign(key); !errors.Is(err, ErrInvalidSignature) {
+		t.Errorf("error = %v, want %v", err, ErrInvalidSignature)
 	}
 }
 
