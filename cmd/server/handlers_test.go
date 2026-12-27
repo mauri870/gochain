@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/mldsa"
 	"encoding/json"
+	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,6 +106,36 @@ func TestPaymentThroughAPI(t *testing.T) {
 	blocks := expect[struct{ Blocks []gochain.Block }](t, handler, http.MethodGet, "/api/blocks", "").Blocks
 	if err := gochain.Validate(testParams, blocks); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestConfirmedPaymentIsLogged(t *testing.T) {
+	n := newTestNode(t)
+	if _, err := n.mine(t.Context(), alice); err != nil {
+		t.Fatal(err)
+	}
+
+	transaction := payment(t, 7, 0)
+	if err := n.chain.AddTransaction(transaction); err != nil {
+		t.Fatal(err)
+	}
+	id, err := transaction.ID()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	if _, err := n.mine(t.Context(), alice); err != nil {
+		t.Fatal(err)
+	}
+
+	want := fmt.Sprintf("Confirmed in block 2: 7 coin from %.12s to %.12s, transaction %.12s", alice, bob, id)
+	if got := output.String(); !strings.Contains(got, want) {
+		t.Errorf("log = %q, want it to contain %q", got, want)
 	}
 }
 

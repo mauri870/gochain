@@ -175,9 +175,26 @@ func (n *node) mine(ctx context.Context, miner string) (gochain.Block, error) {
 	}
 
 	log.Printf("Mined block %d: %s", block.Index, block.Hash)
+	logConfirmed(block)
 	n.announceBlock(block)
 
 	return block, nil
+}
+
+// logConfirmed reports the payments of a block. Only the node that mines the
+// block does it, so that a network logs each one once. They are pending again
+// if the block is later abandoned.
+func logConfirmed(block gochain.Block) {
+	// the first transaction is the reward of the miner
+	for _, t := range block.Transactions[1:] {
+		id, err := t.ID()
+		if err != nil {
+			log.Printf("Identifying a transaction: %v", err)
+			continue
+		}
+
+		log.Printf("Confirmed in block %d: %d coin from %.12s to %.12s, transaction %.12s", block.Index, t.Amount, t.From, t.To, id)
+	}
 }
 
 func (n *node) requestSync() {

@@ -51,7 +51,7 @@ The [Procfile](Procfile) runs three miners connected to each other on ports 3000
 make simulate
 ```
 This builds the binaries and runs `go tool goreman start`.
-In the logs, `Mined block` is a node extending the chain, `Received block` is a block arriving from a peer, and `Switched to the chain` is a node giving up its own blocks for a chain with more work. The last one is rare here, as blocks cross localhost before another miner finds a competing one. Compare the nodes with `curl localhost:3000/api/blocks`.
+In the logs, `Mined block` is a node extending the chain, `Confirmed in block` is a payment that this block includes, `Received block` is a block arriving from a peer, and `Switched to the chain` is a node giving up its own blocks for a chain with more work. The last one is rare here, as blocks cross localhost before another miner finds a competing one. Compare the nodes with `curl localhost:3000/api/blocks`.
 
 Each miner keeps one CPU core busy until you stop it with Ctrl-C. The chains are lost when it stops, and the keys stay in `sim/`.
 
