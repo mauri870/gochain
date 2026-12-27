@@ -6,8 +6,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/mauri870/gochain"
@@ -16,21 +14,10 @@ import (
 // maxBodySize is the largest request body the server reads
 const maxBodySize = 1 << 20
 
-type node struct {
-	chain *gochain.BlockChain
-	miner string // miner receives the rewards when a request names no one
-
-	mu    sync.Mutex // mu guards peers
-	peers []string
-}
-
-func newNode(chain *gochain.BlockChain, miner string) *node {
-	return &node{chain: chain, miner: miner, peers: []string{}}
-}
-
 func (n *node) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/blocks", n.handleGetBlocks)
+	mux.HandleFunc("POST /api/blocks", n.handlePostBlock)
 	mux.HandleFunc("GET /api/transactions", n.handleGetTransactions)
 	mux.HandleFunc("POST /api/transactions", n.handlePostTransaction)
 	mux.HandleFunc("GET /api/accounts/{address}", n.handleGetAccount)
@@ -43,6 +30,30 @@ func (n *node) handler() http.Handler {
 
 func (n *node) handleGetBlocks(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]gochain.Block{"blocks": n.chain.Blocks()})
+}
+
+// handlePostBlock receives a block announced by a peer
+func (n *node) handlePostBlock(w http.ResponseWriter, r *http.Request) {
+	var block gochain.Block
+	if !readJSON(w, r, &block) {
+		return
+	}
+
+	err := n.chain.Add(block)
+	switch {
+	case err == nil:
+		log.Printf("Received block %d: %s", block.Index, block.Hash)
+		n.announceBlock(block)
+		writeJSON(w, http.StatusOK, "")
+	case errors.Is(err, gochain.ErrKnownBlock):
+		writeJSON(w, http.StatusOK, "")
+	case errors.Is(err, gochain.ErrNotExtending):
+		// the sender may be on a chain with more work than ours
+		n.requestSync()
+		writeJSON(w, http.StatusAccepted, "")
+	default:
+		writeError(w, http.StatusBadRequest, err.Error())
+	}
 }
 
 func (n *node) handleGetTransactions(w http.ResponseWriter, _ *http.Request) {
@@ -58,13 +69,15 @@ func (n *node) handlePostTransaction(w http.ResponseWriter, r *http.Request) {
 	err := n.chain.AddTransaction(transaction)
 	switch {
 	case errors.Is(err, gochain.ErrKnownTransaction):
-		// sending a transaction again is not an error
+		// not broadcast again, or it would loop between the peers
 	case errors.Is(err, gochain.ErrPoolFull):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	case err != nil:
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	default:
+		n.broadcast("/api/transactions", transaction)
 	}
 
 	id, err := transaction.ID()
@@ -87,11 +100,7 @@ func (n *node) handleGetAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (n *node) handleGetPeers(w http.ResponseWriter, _ *http.Request) {
-	n.mu.Lock()
-	peers := slices.Clone(n.peers)
-	n.mu.Unlock()
-
-	writeJSON(w, http.StatusOK, map[string][]string{"peers": peers})
+	writeJSON(w, http.StatusOK, map[string][]string{"peers": n.peerList()})
 }
 
 func (n *node) handlePostAddPeer(w http.ResponseWriter, r *http.Request) {
@@ -103,16 +112,11 @@ func (n *node) handlePostAddPeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if request.Peer == "" {
-		writeError(w, http.StatusBadRequest, "empty peer")
+	if err := n.addPeer(request.Peer); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	n.mu.Lock()
-	n.peers = append(n.peers, request.Peer)
-	n.mu.Unlock()
-
-	log.Printf("Added peer: %q", request.Peer)
 	writeJSON(w, http.StatusOK, "")
 }
 
@@ -132,14 +136,13 @@ func (n *node) handlePostMineBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	block, err := n.chain.Mine(r.Context(), request.Miner)
+	block, err := n.mine(r.Context(), request.Miner)
 	switch {
 	case errors.Is(err, gochain.ErrInvalidAddress):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case err != nil:
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
-		log.Printf("Mined block %d: %s", block.Index, block.Hash)
 		writeJSON(w, http.StatusOK, block)
 	}
 }

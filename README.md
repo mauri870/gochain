@@ -2,12 +2,12 @@ A simple Blockchain implementation in Go
 
 > A blockchain – originally block chain – is a distributed database that maintains a continuously growing list of ordered records called blocks. Each block contains a timestamp and a link to a previous block. By design, blockchains are inherently resistant to modification of the data — once recorded, the data in a block cannot be altered retroactively. Blockchains are "an open, distributed ledger that can record transactions between two parties efficiently and in a verifiable and permanent way. The ledger itself can also be programmed to trigger transactions automatically." [Wikipedia](https://en.wikipedia.org/wiki/Blockchain_(database))
 
-This is a project for learning how a blockchain works. The chain is kept in memory, and nodes do not talk to each other yet.
+This is a project for learning how a blockchain works. The chain is kept in memory, and nodes synchronize with their peers.
 
 - [x] A HTTP API for showing and inserting blocks and peers
 - [x] Blocks linked by hash, and validation of a whole chain
 - [x] Proof of work
-- [ ] Peer-to-peer synchronization
+- [x] Peer-to-peer synchronization
 - [x] Signed transactions
 
 ## Installation
@@ -19,8 +19,22 @@ make
 ```
 This generates a binary in the bin folder. To start the HTTP server run:
 ```
-./bin/server --address ":3000"
+./bin/server --address "localhost:3000"
 ```
+
+To run a second node on the same machine, and connect it to the first:
+```
+./bin/server -address localhost:3001
+curl -X POST localhost:3001/api/add-peer -d '{"peer": "http://localhost:3000"}'
+```
+
+## Server flags
+- `-address` - the address to listen on, `localhost:3000` by default
+- `-url` - the URL peers reach this node at, derived from `-address` when it names a host
+- `-miner` - the account that receives mining rewards
+- `-mine` - mine continuously, requires `-miner`
+
+The API has no authentication: anyone who can reach it can add peers and make the node mine. Think twice before listening on a public address.
 
 ## Rules
 
@@ -46,6 +60,8 @@ Of two valid chains, the one with more total work wins, which is not necessarily
 - `previousHash` - the hash of the previous block
 - `hash` - the hash of the block
 
+`POST /api/blocks` Receives a block announced by a peer
+
 `GET /api/transactions` Returns `{"transactions": [...]}`, the pending ones
 
 `POST /api/transactions` Queues a signed transaction and returns `{"id": "..."}`
@@ -54,10 +70,15 @@ Of two valid chains, the one with more total work wins, which is not necessarily
 
 `GET /api/peers` Returns `{"peers": [...]}`, the registered peer addresses
 
-`POST /api/add-peer` Registers a peer. Nothing is sent to it yet
-- Receives a JSON body: `{"peer": "http://localhost:9000"}`
+`POST /api/add-peer` Connects to a peer, which is asked to connect back
+- Receives a JSON body: `{"peer": "http://localhost:3001"}`
 
 `POST /api/mine-block` Mines a block with the pending transactions and returns it
 - Receives an optional JSON body naming who gets the reward: `{"miner": "<address>"}`, `-miner` by default
 
 Request bodies are limited to 1 MiB. Errors are returned as `{"error": "..."}`.
+
+## Limitations
+- Synchronizing downloads the whole chain of a peer, up to 64 MiB
+- The timestamp and difficulty rules do not resist a miner who manipulates timestamps (time warp)
+- A transaction has no network identifier, so it is valid on every gochain network where the sender has the funds and nonce

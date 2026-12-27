@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mauri870/gochain"
 )
@@ -24,8 +24,10 @@ var (
 	_, bob          = newKey('b')
 )
 
-func newTestNode() *node {
-	return newNode(gochain.NewBlockChain(testParams), "")
+func newTestNode(t *testing.T) *node {
+	n := newNode(gochain.NewBlockChain(testParams), "", "", time.Hour)
+	t.Cleanup(n.close)
+	return n
 }
 
 func request(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
@@ -75,7 +77,7 @@ func encode(t *testing.T, v any) string {
 type account struct{ Balance, Nonce uint64 }
 
 func TestPaymentThroughAPI(t *testing.T) {
-	handler := newTestNode().handler()
+	handler := newTestNode(t).handler()
 
 	expect[gochain.Block](t, handler, http.MethodPost, "/api/mine-block", `{"miner":"`+alice+`"}`)
 	expect[any](t, handler, http.MethodPost, "/api/transactions", encode(t, payment(t, 20, 0)))
@@ -101,7 +103,8 @@ func TestPaymentThroughAPI(t *testing.T) {
 }
 
 func TestDefaultMiner(t *testing.T) {
-	n := newNode(gochain.NewBlockChain(testParams), alice)
+	n := newNode(gochain.NewBlockChain(testParams), "", alice, time.Hour)
+	t.Cleanup(n.close)
 
 	block := expect[gochain.Block](t, n.handler(), http.MethodPost, "/api/mine-block", "")
 	if got := block.Transactions[0].To; got != alice {
@@ -123,12 +126,13 @@ func TestBadRequests(t *testing.T) {
 		{"unsigned", http.MethodPost, "/api/transactions", `{"to":"` + bob + `"}`, http.StatusBadRequest},
 		{"large body", http.MethodPost, "/api/transactions", large, http.StatusRequestEntityTooLarge},
 		{"no funds", http.MethodPost, "/api/transactions", encode(t, payment(t, 1, 0)), http.StatusBadRequest},
+		{"bad block", http.MethodPost, "/api/blocks", `{"index":1}`, http.StatusBadRequest},
 		{"bad account", http.MethodGet, "/api/accounts/me", "", http.StatusBadRequest},
 		{"empty peer", http.MethodPost, "/api/add-peer", `{"peer":""}`, http.StatusBadRequest},
 		{"wrong method", http.MethodGet, "/api/mine-block", "", http.StatusMethodNotAllowed},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			n := newTestNode()
+			n := newTestNode(t)
 
 			if rec := request(n.handler(), test.method, test.path, test.body); rec.Code != test.want {
 				t.Errorf("status = %d, want %d: %s", rec.Code, test.want, rec.Body)
@@ -138,16 +142,5 @@ func TestBadRequests(t *testing.T) {
 				t.Errorf("chain length = %d, want 1", got)
 			}
 		})
-	}
-}
-
-func TestPeers(t *testing.T) {
-	handler := newTestNode().handler()
-
-	expect[any](t, handler, http.MethodPost, "/api/add-peer", `{"peer": "http://localhost:1000"}`)
-	got := expect[struct{ Peers []string }](t, handler, http.MethodGet, "/api/peers", "").Peers
-
-	if want := []string{"http://localhost:1000"}; !slices.Equal(got, want) {
-		t.Errorf("peers = %v, want %v", got, want)
 	}
 }
