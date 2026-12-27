@@ -4,86 +4,69 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
-	"bytes"
-
-	"github.com/labstack/echo"
 	"github.com/mauri870/gochain"
 )
 
-func TestGetBlocks(t *testing.T) {
-	h := newBlockChainHandler(gochain.NewBlock())
+func newTestHandler() (http.Handler, *gochain.BlockChain) {
+	chain := gochain.NewBlockChain(gochain.NewBlock())
+	return newHandler(chain), chain
+}
 
-	req, err := http.NewRequest(echo.GET, "/api/blocks", nil)
-	if err != nil {
-		t.Error(err)
-	}
-
+func request(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	c := h.NewContext(req, rec)
+	handler.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return rec
+}
 
-	if err := h.handleGetBlocks(c); err != nil {
-		t.Error(err)
+func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+
+	var v T
+	if err := json.NewDecoder(rec.Body).Decode(&v); err != nil {
+		t.Fatal(err)
 	}
 
-	var blockchain gochain.BlockChain
+	return v
+}
 
-	err = json.NewDecoder(rec.Body).Decode(&blockchain)
-	if err != nil {
-		t.Error(err)
+func TestGetBlocks(t *testing.T) {
+	handler, _ := newTestHandler()
+
+	rec := request(handler, http.MethodGet, "/api/blocks", "")
+	blocks := decode[struct{ Blocks []gochain.Block }](t, rec).Blocks
+
+	if len(blocks) != 1 {
+		t.Errorf("chain length = %d, want 1", len(blocks))
 	}
 }
 
 func TestPostMineBlock(t *testing.T) {
-	h := newBlockChainHandler(gochain.NewBlock())
+	handler, chain := newTestHandler()
 
-	var jsonBody = []byte(`{"data": "Hello World!"}`)
-	req, err := http.NewRequest(echo.POST, "/api/mine-block", bytes.NewBuffer(jsonBody))
-	if err != nil {
-		t.Error(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
+	rec := request(handler, http.MethodPost, "/api/mine-block", `{"data": "Hello World!"}`)
+	block := decode[gochain.Block](t, rec)
 
-	rec := httptest.NewRecorder()
-
-	c := h.NewContext(req, rec)
-
-	if err := h.handlePostMineBlock(c); err != nil {
-		t.Error(err)
-	}
-
-	var block gochain.Block
-
-	err = json.NewDecoder(rec.Body).Decode(&block)
-	if err != nil {
-		t.Error(err)
-	}
-
-	if h.BlockChain.GetLatestBlock().Data != block.Data {
+	if chain.GetLatestBlock().Data != block.Data {
 		t.Error("The block data must be the same as the latest block inserted")
 	}
 }
 
-func TestPostAddPeer(t *testing.T) {
-	h := newBlockChainHandler(gochain.NewBlock())
+func TestPeers(t *testing.T) {
+	handler, _ := newTestHandler()
 
-	var jsonBody = []byte(`{"peer": "ws://localhost:1000"}`)
-	req, err := http.NewRequest(echo.POST, "/api/add-peer", bytes.NewBuffer(jsonBody))
-	if err != nil {
-		t.Error(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	rec := httptest.NewRecorder()
-
-	c := h.NewContext(req, rec)
-
-	if err := h.handlePostAddPeer(c); err != nil {
-		t.Error(err)
+	rec := request(handler, http.MethodPost, "/api/add-peer", `{"peer": "ws://localhost:1000"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 	}
 
-	if len(h.Peers.Peers) != 1 {
-		t.Errorf("The number of peers don't match, expect 1 got %d", len(h.Peers.Peers))
+	rec = request(handler, http.MethodGet, "/api/peers", "")
+	got := decode[struct{ Peers []string }](t, rec).Peers
+
+	if want := []string{"ws://localhost:1000"}; !slices.Equal(got, want) {
+		t.Errorf("peers = %v, want %v", got, want)
 	}
 }

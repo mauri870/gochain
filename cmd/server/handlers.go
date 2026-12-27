@@ -1,80 +1,125 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
-
+	"slices"
 	"sync"
 
-	"github.com/labstack/echo"
 	"github.com/mauri870/gochain"
 )
 
-type peers struct {
-	Peers      []string `json:"peers"`
-	sync.Mutex `json:"-"`
-}
+// maxBodySize is the largest request body the server reads
+const maxBodySize = 1 << 20
 
 type blockChainHandler struct {
-	*echo.Echo
-	*sync.Mutex
-	BlockChain *gochain.BlockChain
-	Peers      peers
+	chain *gochain.BlockChain
+
+	mu    sync.Mutex // mu guards peers
+	peers []string
 }
 
-func newBlockChainHandler(genesisBlock *gochain.Block) *blockChainHandler {
-	h := &blockChainHandler{
-		Echo:       echo.New(),
-		BlockChain: gochain.NewBlockChain(genesisBlock),
-	}
+func newHandler(chain *gochain.BlockChain) http.Handler {
+	h := &blockChainHandler{chain: chain, peers: []string{}}
 
-	return h
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/blocks", h.handleGetBlocks)
+	mux.HandleFunc("GET /api/peers", h.handleGetPeers)
+	mux.HandleFunc("POST /api/mine-block", h.handlePostMineBlock)
+	mux.HandleFunc("POST /api/add-peer", h.handlePostAddPeer)
+
+	return mux
 }
 
-func (h *blockChainHandler) handleGetBlocks(c echo.Context) error {
-	return c.JSON(http.StatusOK, h.BlockChain)
+func (h *blockChainHandler) handleGetBlocks(w http.ResponseWriter, _ *http.Request) {
+	h.chain.Lock()
+	defer h.chain.Unlock()
+
+	writeJSON(w, http.StatusOK, h.chain)
 }
 
-func (h *blockChainHandler) handleGetPeers(c echo.Context) error {
-	return c.JSON(http.StatusOK, h.Peers)
+func (h *blockChainHandler) handleGetPeers(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	peers := slices.Clone(h.peers)
+	h.mu.Unlock()
+
+	writeJSON(w, http.StatusOK, map[string][]string{"peers": peers})
 }
 
-func (h *blockChainHandler) handlePostMineBlock(c echo.Context) error {
-	r := struct {
+func (h *blockChainHandler) handlePostMineBlock(w http.ResponseWriter, r *http.Request) {
+	var request struct {
 		Data interface{} `json:"data"`
-	}{}
-
-	if err := c.Bind(&r); err != nil {
-		return err
 	}
 
-	newBlock, err := h.BlockChain.NextBlock(r.Data)
+	if !readJSON(w, r, &request) {
+		return
+	}
+
+	block, err := h.chain.NextBlock(request.Data)
 	if err != nil {
-		return err
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 
-	h.Logger.Infof("Created block %s", newBlock.Hash)
-	return c.JSON(http.StatusOK, newBlock)
+	log.Printf("Created block %s", block.Hash)
+	writeJSON(w, http.StatusOK, block)
 }
 
-func (h *blockChainHandler) handlePostAddPeer(c echo.Context) error {
-	r := struct {
+func (h *blockChainHandler) handlePostAddPeer(w http.ResponseWriter, r *http.Request) {
+	var request struct {
 		Peer string `json:"peer"`
-	}{}
-
-	if err := c.Bind(&r); err != nil {
-		return err
 	}
 
-	if r.Peer == "" {
-		return c.JSON(http.StatusBadRequest, "Empty peer")
+	if !readJSON(w, r, &request) {
+		return
 	}
 
-	h.Peers.Lock()
-	defer h.Peers.Unlock()
+	if request.Peer == "" {
+		writeError(w, http.StatusBadRequest, "empty peer")
+		return
+	}
 
-	h.Peers.Peers = append(h.Peers.Peers, r.Peer)
+	h.mu.Lock()
+	h.peers = append(h.peers, request.Peer)
+	h.mu.Unlock()
 
-	h.Logger.Infof("Added peer: %s", r.Peer)
+	log.Printf("Added peer: %q", request.Peer)
+	writeJSON(w, http.StatusOK, "")
+}
 
-	return c.JSON(http.StatusOK, "")
+// readJSON decodes the request body into v. On failure it writes the error
+// response and returns false.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodySize))
+	if err != nil {
+		status := http.StatusBadRequest
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			status = http.StatusRequestEntityTooLarge
+		}
+		writeError(w, status, err.Error())
+		return false
+	}
+
+	if err := json.Unmarshal(body, v); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+
+	return true
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("Writing response: %v", err)
+	}
 }

@@ -2,34 +2,28 @@ package main
 
 import (
 	"flag"
+	"log"
+	"net/http"
+	"time"
 
-	"github.com/labstack/gommon/log"
 	"github.com/mauri870/gochain"
 )
 
-var address string
-
-func init() {
-	flag.StringVar(&address, "address", ":3000", "The address to listen on")
-}
-
 func main() {
+	address := flag.String("address", ":3000", "The address to listen on")
 	flag.Parse()
 
 	// Create our first block a.k.a the genesis block
 	genesisBlock := gochain.NewBlock()
 
-	// create our handler
-	h := newBlockChainHandler(genesisBlock)
+	server := &http.Server{
+		Addr:         *address,
+		Handler:      newHandler(gochain.NewBlockChain(genesisBlock)),
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  time.Minute,
+	}
 
-	h.Logger.SetLevel(log.INFO)
-
-	// define routes
-	api := h.Group("/api")
-	api.GET("/blocks", h.handleGetBlocks)
-	api.GET("/peers", h.handleGetPeers)
-	api.POST("/mine-block", h.handlePostMineBlock)
-	api.POST("/add-peer", h.handlePostAddPeer)
-
-	h.Logger.Fatal(h.Start(address))
+	log.Printf("Listening on %s", *address)
+	log.Fatal(server.ListenAndServe())
 }
