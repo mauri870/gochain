@@ -46,11 +46,11 @@ curl -X POST localhost:3001/api/add-peer -d '{"peer": "http://localhost:3000"}'
 ```
 
 ## Simulation
-The [Procfile](Procfile) runs three miners connected to each other on ports 3000 to 3002, and a process that sends a payment from the first to the second every 10 seconds. Install [goreman](https://github.com/mattn/goreman) and run:
+The [Procfile](Procfile) runs three miners connected to each other on ports 3000 to 3002, and a process that sends a payment from the first to the second every 10 seconds. It is run by [goreman](https://github.com/mattn/goreman), a tool dependency in `go.mod`, so there is nothing to install:
 ```
-go install github.com/mattn/goreman@latest
 make simulate
 ```
+This builds the binaries and runs `go tool goreman start`.
 In the logs, `Mined block` is a node extending the chain, `Received block` is a block arriving from a peer, and `Switched to the chain` is a node giving up its own blocks for a chain with more work. The last one is rare here, as blocks cross localhost before another miner finds a competing one. Compare the nodes with `curl localhost:3000/api/blocks`.
 
 Each miner keeps one CPU core busy until you stop it with Ctrl-C. The chains are lost when it stops, and the keys stay in `sim/`.

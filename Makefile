@@ -10,7 +10,7 @@ test:
 	go test -count=1 -race ./...
 
 simulate: build
-	goreman start
+	go tool goreman start
 
 clean:
 	rm -f bin/*
