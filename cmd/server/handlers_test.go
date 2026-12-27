@@ -12,7 +12,7 @@ import (
 )
 
 func newTestHandler() (http.Handler, *gochain.BlockChain) {
-	chain := gochain.NewBlockChain()
+	chain := gochain.NewBlockChain(gochain.Params{Difficulty: 4})
 	return newHandler(chain), chain
 }
 

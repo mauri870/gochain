@@ -1,18 +1,30 @@
 package gochain
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
 )
 
+var testParams = Params{Difficulty: 4}
+
+// remine gives a modified block a valid proof of work, as an attacker would
+func remine(t *testing.T, block *Block) {
+	t.Helper()
+
+	if err := mine(context.Background(), block, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newTestChain(t *testing.T, data ...string) *BlockChain {
 	t.Helper()
 
-	chain := NewBlockChain()
+	chain := NewBlockChain(testParams)
 	for _, d := range data {
-		if _, err := chain.Append(json.RawMessage(d)); err != nil {
+		if _, err := chain.Mine(context.Background(), json.RawMessage(d)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,23 +45,12 @@ func TestRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Validate(decoded); err != nil {
+	if err := Validate(testParams, decoded); err != nil {
 		t.Errorf("decoded chain is not valid: %v", err)
 	}
 }
 
 func TestValidate(t *testing.T) {
-	// rehash makes a tampered block consistent with itself, as an attacker would
-	rehash := func(t *testing.T, block *Block) {
-		t.Helper()
-
-		hash, err := block.ComputeHash()
-		if err != nil {
-			t.Fatal(err)
-		}
-		block.Hash = hash
-	}
-
 	for _, test := range []struct {
 		name   string
 		tamper func(*testing.T, []Block) []Block
@@ -65,14 +66,19 @@ func TestValidate(t *testing.T) {
 		}, ErrInvalidHash},
 		{"rehashed block", func(t *testing.T, b []Block) []Block {
 			b[1].Data = json.RawMessage(`"forged"`)
-			rehash(t, &b[1])
+			remine(t, &b[1])
 			return b
 		}, ErrInvalidPreviousHash},
+		{"easier difficulty", func(t *testing.T, b []Block) []Block {
+			b[2].Difficulty--
+			remine(t, &b[2])
+			return b
+		}, ErrInvalidDifficulty},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			blocks := newTestChain(t, `"first"`, `"second"`).Blocks()
 
-			if err := Validate(test.tamper(t, blocks)); !errors.Is(err, test.want) {
+			if err := Validate(testParams, test.tamper(t, blocks)); !errors.Is(err, test.want) {
 				t.Errorf("error = %v, want %v", err, test.want)
 			}
 		})
@@ -81,17 +87,17 @@ func TestValidate(t *testing.T) {
 
 func TestConcurrentUse(t *testing.T) {
 	const writers = 20
-	chain := NewBlockChain()
+	chain := NewBlockChain(testParams)
 
 	var wg sync.WaitGroup
 	for range writers {
 		wg.Go(func() {
-			if _, err := chain.Append(json.RawMessage(`1`)); err != nil {
+			if _, err := chain.Mine(context.Background(), json.RawMessage(`1`)); err != nil {
 				t.Error(err)
 			}
 		})
 		wg.Go(func() {
-			if err := Validate(chain.Blocks()); err != nil {
+			if err := Validate(testParams, chain.Blocks()); err != nil {
 				t.Error(err)
 			}
 		})
@@ -100,5 +106,48 @@ func TestConcurrentUse(t *testing.T) {
 
 	if got := len(chain.Blocks()); got != writers+1 {
 		t.Errorf("chain length = %d, want %d", got, writers+1)
+	}
+}
+
+func TestInsufficientWork(t *testing.T) {
+	block := newTestChain(t, `1`).Latest()
+
+	for {
+		block.Nonce++
+		hash, err := block.ComputeHash()
+		if err != nil {
+			t.Fatal(err)
+		}
+		block.Hash = hash
+
+		if hash[0] != '0' {
+			break
+		}
+	}
+
+	if err := Validate(testParams, []Block{Genesis(testParams), block}); !errors.Is(err, ErrInsufficientWork) {
+		t.Errorf("error = %v, want %v", err, ErrInsufficientWork)
+	}
+}
+
+func TestAdd(t *testing.T) {
+	blocks := newTestChain(t, `1`, `2`).Blocks()
+	follower := NewBlockChain(testParams)
+
+	if err := follower.Add(blocks[2]); !errors.Is(err, ErrNotExtending) {
+		t.Errorf("error = %v, want %v", err, ErrNotExtending)
+	}
+
+	if err := follower.Add(blocks[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := follower.Add(blocks[1]); !errors.Is(err, ErrKnownBlock) {
+		t.Errorf("error = %v, want %v", err, ErrKnownBlock)
+	}
+
+	blocks[2].Nonce++
+	if err := follower.Add(blocks[2]); !errors.Is(err, ErrInvalidHash) {
+		t.Errorf("error = %v, want %v", err, ErrInvalidHash)
 	}
 }

@@ -15,7 +15,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:         *address,
-		Handler:      newHandler(gochain.NewBlockChain()),
+		Handler:      newHandler(gochain.NewBlockChain(gochain.DefaultParams)),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  time.Minute,

@@ -1,6 +1,7 @@
 package gochain
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -10,15 +11,15 @@ import (
 // The expected hash was computed outside of Go from the encoding documented on
 // ComputeHash. A change here means existing chains are no longer valid.
 func TestGenesisHash(t *testing.T) {
-	const want = "31b71ec164ae2182058dda371031bfb9be9fa0c8fc4383b9aad067ac1e7024d2"
+	const want = "aa38f7808edb9469402dfdc46d7062324cd156f0f81ed11d2f1de1ca94fafddb"
 
-	if got := Genesis().Hash; got != want {
+	if got := Genesis(DefaultParams).Hash; got != want {
 		t.Errorf("genesis hash = %s, want %s", got, want)
 	}
 }
 
 func TestComputeHashCoversEveryField(t *testing.T) {
-	block := Block{Index: 1, Timestamp: 2, Data: json.RawMessage(`"data"`), PreviousHash: "previous"}
+	block := Block{Index: 1, Timestamp: 2, Difficulty: 3, Data: json.RawMessage(`"data"`), PreviousHash: "previous", Nonce: 4}
 	original, err := block.ComputeHash()
 	if err != nil {
 		t.Fatal(err)
@@ -29,6 +30,8 @@ func TestComputeHashCoversEveryField(t *testing.T) {
 		"timestamp":    func(b *Block) { b.Timestamp++ },
 		"data":         func(b *Block) { b.Data = json.RawMessage(`"other"`) },
 		"previousHash": func(b *Block) { b.PreviousHash = "other" },
+		"difficulty":   func(b *Block) { b.Difficulty++ },
+		"nonce":        func(b *Block) { b.Nonce++ },
 	} {
 		changed := block
 		change(&changed)
@@ -57,5 +60,37 @@ func TestComputeHashInvalidData(t *testing.T) {
 		if !errors.Is(err, ErrInvalidData) {
 			t.Errorf("%s: error = %v, want %v", name, err, ErrInvalidData)
 		}
+	}
+}
+
+func TestLeadingZeroBits(t *testing.T) {
+	for _, test := range []struct {
+		hash []byte
+		want int
+	}{
+		{[]byte{0x80, 0}, 0},
+		{[]byte{0x01, 0}, 7},
+		{[]byte{0, 0x40}, 9},
+		{[]byte{0, 0}, 16},
+	} {
+		if got := leadingZeroBits(test.hash); got != test.want {
+			t.Errorf("leadingZeroBits(%x) = %d, want %d", test.hash, got, test.want)
+		}
+	}
+}
+
+func TestMineStops(t *testing.T) {
+	block := Block{Difficulty: maxDifficulty}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := mine(ctx, &block, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want %v", err, context.Canceled)
+	}
+
+	stop := make(chan struct{})
+	close(stop)
+	if err := mine(context.Background(), &block, stop); !errors.Is(err, errStaleTip) {
+		t.Errorf("error = %v, want %v", err, errStaleTip)
 	}
 }

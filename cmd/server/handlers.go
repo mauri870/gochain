@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/mauri870/gochain"
 )
@@ -61,7 +62,14 @@ func (h *blockChainHandler) handlePostMineBlock(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	block, err := h.chain.Append(request.Data)
+	// mining can take longer than the write timeout of the server
+	err := http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	block, err := h.chain.Mine(r.Context(), request.Data)
 	if errors.Is(err, gochain.ErrInvalidData) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

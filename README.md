@@ -6,11 +6,9 @@ This is a project for learning how a blockchain works. The chain is kept in memo
 
 - [x] A HTTP API for showing and inserting blocks and peers
 - [x] Blocks linked by hash, and validation of a whole chain
-- [ ] Proof of work
+- [x] Proof of work
 - [ ] Peer-to-peer synchronization
 - [ ] Signed transactions
-
-There is no consensus yet: anyone can build another chain that passes validation.
 
 ## Installation
 Go 1.27 or newer is required.
@@ -24,14 +22,24 @@ This generates a binary in the bin folder. To start the HTTP server run:
 ./bin/server --address ":3000"
 ```
 
+## Rules
+
+A block is accepted if:
+- its index and `previousHash` follow the previous block
+- its `hash` is the SHA-256 of all the other fields, in the encoding documented on `Block.ComputeHash`
+- the hash starts with `difficulty` zero bits
+
+The difficulty is fixed at 20 bits.
+
 ## Server endpoints
 
 `GET /api/blocks` Returns `{"blocks": [...]}`, starting at the genesis block, which is the same on every node. Each block is composed of:
 - `index` - the position of the block in the chain
-- `timestamp` - the unix time of the block creation
+- `timestamp` - the unix time of the block creation, in milliseconds
+- `difficulty` and `nonce` - the proof of work
 - `data` - any JSON value
 - `previousHash` - the hash of the previous block
-- `hash` - the SHA-256 of all the other fields, in the encoding documented on `Block.ComputeHash`
+- `hash` - the hash of the block
 
 `GET /api/peers` Returns `{"peers": [...]}`, the registered peer addresses
 
