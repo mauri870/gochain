@@ -10,7 +10,7 @@ import (
 // The expected hash was computed outside of Go from the encoding documented on
 // ComputeHash. A change here means existing chains are no longer valid.
 func TestGenesisHash(t *testing.T) {
-	const want = "cb461e736289117b645347713024645ba7e1a79466b7d3c455566e92fb80946fe3bbba3a3771127fdc051195e97bb57f"
+	const want = "38e240507ccdc658a41f28ce861e54fcd7b5d7d5799dfcb29d8887732b758a5db0da538c10b5086aad6e679658fc18b2"
 
 	if got := Genesis(DefaultParams).Hash; got != want {
 		t.Errorf("genesis hash = %s, want %s", got, want)

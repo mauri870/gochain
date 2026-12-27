@@ -31,7 +31,7 @@ type Params struct {
 
 // DefaultParams are the rules of the server
 var DefaultParams = Params{
-	Difficulty:       20,
+	Difficulty:       24,
 	RetargetInterval: 10,
 	BlockTime:        10 * time.Second,
 }

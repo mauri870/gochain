@@ -84,7 +84,7 @@ A block is accepted if:
 - every other transaction has an ML-DSA-87 signature of its sender, has the next nonce of that account, and does not spend more than the balance
 - its timestamp is later than the median of the last 11 blocks and at most 2 minutes in the future
 
-The difficulty starts at 20 bits. Every 10 blocks it goes up by one if they were mined more than twice as fast as one per 10 seconds, and down by one if more than twice as slow, but never below 20.
+The difficulty starts at 24 bits, about 4 seconds of work for one core of a recent CPU. Every 10 blocks it goes up by one if they were mined more than twice as fast as one per 10 seconds, and down by one if more than twice as slow, but never below 24. The time to find a block varies a lot around these averages.
 
 Of two valid chains, the one with more total work wins, which is not necessarily the longer one. Transactions that were only in the abandoned blocks become pending again. A block can therefore be undone: the more blocks are built on top of it, the less likely that is.
 
