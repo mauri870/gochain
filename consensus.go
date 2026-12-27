@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"time"
 )
 
 const (
@@ -14,16 +16,24 @@ const (
 	// including the coinbase
 	MaxTransactions = 100
 
-	maxDifficulty = 64
+	maxDifficulty   = 64
+	medianTimeSpan  = 11
+	maxFutureOffset = 2 * time.Minute
 )
 
 // Params are the rules that all nodes of a network must share
 type Params struct {
-	Difficulty uint8 // Difficulty is the number of leading zero bits of a block hash
+	Difficulty       uint8         // Difficulty is the initial and lowest number of leading zero bits
+	RetargetInterval uint64        // RetargetInterval is the number of blocks between difficulty changes, 0 disables them
+	BlockTime        time.Duration // BlockTime is the desired time between blocks
 }
 
 // DefaultParams are the rules of the server
-var DefaultParams = Params{Difficulty: 20}
+var DefaultParams = Params{
+	Difficulty:       20,
+	RetargetInterval: 10,
+	BlockTime:        10 * time.Second,
+}
 
 var (
 	// ErrEmptyChain indicates that a chain has no blocks
@@ -40,6 +50,8 @@ var (
 	ErrInvalidDifficulty = errors.New("invalid difficulty")
 	// ErrInsufficientWork indicates that a hash does not meet the difficulty
 	ErrInsufficientWork = errors.New("insufficient proof of work")
+	// ErrInvalidTimestamp indicates that a block is too old or from the future
+	ErrInvalidTimestamp = errors.New("invalid timestamp")
 	// ErrInvalidCoinbase indicates that a block does not start with a correct reward
 	ErrInvalidCoinbase = errors.New("invalid coinbase")
 	// ErrTooManyTransactions indicates that a block is too large
@@ -156,6 +168,46 @@ func checkProof(params Params, block Block) error {
 	return nil
 }
 
+// nextDifficulty returns the difficulty of the block that follows chain. Every
+// RetargetInterval blocks it moves by one bit, which halves or doubles the
+// expected work, if the last blocks were twice as fast or as slow as desired.
+func nextDifficulty(params Params, chain []Block) uint8 {
+	index := uint64(len(chain))
+	difficulty := chain[index-1].Difficulty
+
+	// the first window is skipped, as it would measure from the genesis block
+	interval := params.RetargetInterval
+	if interval < 2 || index <= interval || index%interval != 0 {
+		return difficulty
+	}
+
+	elapsed := time.Duration(chain[index-1].Timestamp-chain[index-interval].Timestamp) * time.Millisecond
+	expected := time.Duration(interval-1) * params.BlockTime
+
+	switch {
+	case elapsed < expected/2 && difficulty < maxDifficulty:
+		return difficulty + 1
+	case elapsed > expected*2 && difficulty > params.Difficulty:
+		return difficulty - 1
+	}
+
+	return difficulty
+}
+
+// medianTime is the median timestamp of the last blocks. A new block must be
+// later than it, which stops a miner from moving time backwards.
+func medianTime(chain []Block) int64 {
+	recent := chain[max(0, len(chain)-medianTimeSpan):]
+
+	timestamps := make([]int64, len(recent))
+	for i, block := range recent {
+		timestamps[i] = block.Timestamp
+	}
+	slices.Sort(timestamps)
+
+	return timestamps[len(timestamps)/2]
+}
+
 // validateNext reports whether block can follow chain, and applies it to the
 // ledger of chain. On error the ledger is left partially modified.
 func validateNext(params Params, chain []Block, accounts ledger, block Block) error {
@@ -169,8 +221,12 @@ func validateNext(params Params, chain []Block, accounts ledger, block Block) er
 		return ErrInvalidPreviousHash
 	}
 
-	if block.Difficulty != params.Difficulty {
+	if block.Difficulty != nextDifficulty(params, chain) {
 		return ErrInvalidDifficulty
+	}
+
+	if block.Timestamp <= medianTime(chain) || block.Timestamp > time.Now().Add(maxFutureOffset).UnixMilli() {
+		return ErrInvalidTimestamp
 	}
 
 	if err := checkProof(params, block); err != nil {

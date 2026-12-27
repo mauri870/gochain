@@ -30,8 +30,9 @@ A block is accepted if:
 - the hash starts with `difficulty` zero bits
 - its first transaction is the coinbase, paying 50 to the miner, and there are at most 100 transactions
 - every other transaction is signed by its sender, has the next nonce of that account, and does not spend more than the balance
+- its timestamp is later than the median of the last 11 blocks and at most 2 minutes in the future
 
-The difficulty is fixed at 20 bits.
+The difficulty starts at 20 bits. Every 10 blocks it goes up by one if they were mined more than twice as fast as one per 10 seconds, and down by one if more than twice as slow, but never below 20.
 
 ## Server endpoints
 

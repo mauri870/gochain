@@ -222,8 +222,8 @@ func (c *BlockChain) candidate(miner string) (Block, <-chan struct{}) {
 
 	block := Block{
 		Index:        tip.Index + 1,
-		Timestamp:    time.Now().UnixMilli(),
-		Difficulty:   c.params.Difficulty,
+		Timestamp:    max(time.Now().UnixMilli(), medianTime(c.blocks)+1),
+		Difficulty:   nextDifficulty(c.params, c.blocks),
 		PreviousHash: tip.Hash,
 		Transactions: append([]Transaction{coinbase}, c.pending[:count]...),
 	}

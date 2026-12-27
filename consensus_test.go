@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 var testParams = Params{Difficulty: 4}
@@ -106,6 +107,8 @@ func TestValidate(t *testing.T) {
 		}, ErrInvalidPreviousHash},
 		{"easier difficulty", forge(func(b *Block) { b.Difficulty-- }), ErrInvalidDifficulty},
 		{"harder difficulty", forge(func(b *Block) { b.Difficulty++ }), ErrInvalidDifficulty},
+		{"too old", forge(func(b *Block) { b.Timestamp = 0 }), ErrInvalidTimestamp},
+		{"from the future", forge(func(b *Block) { b.Timestamp = time.Now().Add(time.Hour).UnixMilli() }), ErrInvalidTimestamp},
 		{"no transactions", forge(func(b *Block) { b.Transactions = nil }), ErrInvalidCoinbase},
 		{"larger reward", forge(func(b *Block) { b.Transactions[0].Amount++ }), ErrInvalidCoinbase},
 		{"wrong coinbase nonce", forge(func(b *Block) { b.Transactions[0].Nonce++ }), ErrInvalidCoinbase},
@@ -145,5 +148,34 @@ func TestInsufficientWork(t *testing.T) {
 
 	if err := Validate(testParams, []Block{Genesis(testParams), block}); !errors.Is(err, ErrInsufficientWork) {
 		t.Errorf("error = %v, want %v", err, ErrInsufficientWork)
+	}
+}
+
+func TestNextDifficulty(t *testing.T) {
+	params := Params{Difficulty: 8, RetargetInterval: 5, BlockTime: 10 * time.Second}
+
+	for _, test := range []struct {
+		name       string
+		length     int
+		difficulty uint8
+		spacing    time.Duration
+		want       uint8
+	}{
+		{"between retargets", 9, 10, time.Second, 10},
+		{"first window", 5, 10, time.Second, 10},
+		{"fast", 10, 10, time.Second, 11},
+		{"slow", 10, 10, time.Minute, 9},
+		{"on time", 10, 10, 10 * time.Second, 10},
+		{"lowest", 10, 8, time.Minute, 8},
+		{"highest", 10, maxDifficulty, time.Second, maxDifficulty},
+	} {
+		chain := make([]Block, test.length)
+		for i := range chain {
+			chain[i] = Block{Difficulty: test.difficulty, Timestamp: int64(i) * test.spacing.Milliseconds()}
+		}
+
+		if got := nextDifficulty(params, chain); got != test.want {
+			t.Errorf("%s: difficulty = %d, want %d", test.name, got, test.want)
+		}
 	}
 }
