@@ -12,7 +12,7 @@ import (
 )
 
 func newTestHandler() (http.Handler, *gochain.BlockChain) {
-	chain := gochain.NewBlockChain(gochain.NewBlock())
+	chain := gochain.NewBlockChain()
 	return newHandler(chain), chain
 }
 
@@ -50,8 +50,8 @@ func TestPostMineBlock(t *testing.T) {
 	rec := request(handler, http.MethodPost, "/api/mine-block", `{"data": "Hello World!"}`)
 	block := decode[gochain.Block](t, rec)
 
-	if chain.GetLatestBlock().Data != block.Data {
-		t.Error("The block data must be the same as the latest block inserted")
+	if got := chain.Latest().Hash; got != block.Hash {
+		t.Errorf("latest hash = %s, want %s", got, block.Hash)
 	}
 }
 

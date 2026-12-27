@@ -35,10 +35,7 @@ func newHandler(chain *gochain.BlockChain) http.Handler {
 }
 
 func (h *blockChainHandler) handleGetBlocks(w http.ResponseWriter, _ *http.Request) {
-	h.chain.Lock()
-	defer h.chain.Unlock()
-
-	writeJSON(w, http.StatusOK, h.chain)
+	writeJSON(w, http.StatusOK, map[string][]gochain.Block{"blocks": h.chain.Blocks()})
 }
 
 func (h *blockChainHandler) handleGetPeers(w http.ResponseWriter, _ *http.Request) {
@@ -51,14 +48,24 @@ func (h *blockChainHandler) handleGetPeers(w http.ResponseWriter, _ *http.Reques
 
 func (h *blockChainHandler) handlePostMineBlock(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Data interface{} `json:"data"`
+		Data json.RawMessage `json:"data"`
 	}
 
 	if !readJSON(w, r, &request) {
 		return
 	}
 
-	block, err := h.chain.NextBlock(request.Data)
+	// an explicit null is valid data, a missing field is not
+	if request.Data == nil {
+		writeError(w, http.StatusBadRequest, "missing data")
+		return
+	}
+
+	block, err := h.chain.Append(request.Data)
+	if errors.Is(err, gochain.ErrInvalidData) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
